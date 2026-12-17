@@ -40,7 +40,7 @@ To play with someone in another city, deploy the included `render.yaml` blueprin
    ```
 
 2. Sign in at [dashboard.render.com](https://dashboard.render.com/) → **New** → **Blueprint** and pick that GitHub repo. Render reads `render.yaml` and creates a free Node web service with:
-   - **Build command:** `npm ci && npm run build`
+   - **Build command:** `npm ci --include=dev && npm run build` (installs Vite/TypeScript even when `NODE_ENV=production`)
    - **Start command:** `npm start`
    - **Health check:** `/healthz`
    - **Env:** `NODE_ENV=production`
@@ -51,7 +51,7 @@ Notes:
 
 - **Keep it to one instance.** Rooms live in server memory, so every player must hit the same process. Do not enable horizontal scaling / multiple instances.
 - **Render free tier sleeps** after ~15 minutes with no traffic; the first player to open the link may wait 30–60 seconds while the service wakes up. An active game keeps it awake. If you want always-on, switch the plan in Render or deploy on any Node host that allows long-lived WebSocket connections.
-- **Manual setup (without `render.yaml`):** create a Render **Web Service** from the repo, Runtime **Node**, Build `npm ci && npm run build`, Start `npm start`, Environment Variable `NODE_ENV=production`, Health Check Path `/healthz`. Any HTTPS reverse proxy or VPS running `npm start` with WebSocket upgrades on `/ws` works the same way.
+- **Manual setup (without `render.yaml`):** create a Render **Web Service** from the repo, Runtime **Node**, Build `npm ci --include=dev && npm run build`, Start `npm start`, Environment Variable `NODE_ENV=production`, Health Check Path `/healthz`. Any HTTPS reverse proxy or VPS running `npm start` with WebSocket upgrades on `/ws` works the same way.
 
 ## How to play
 
