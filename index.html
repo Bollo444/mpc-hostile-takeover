@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#2a2348" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta
+      name="description"
+      content="MPC: Hostile Takeover — a cartoon 3D multiplayer office stealth game for desktop and mobile. Print your ID, eliminate your target, dodge security, and ride the elevator out."
+    />
+    <title>MPC: Hostile Takeover — Cartoon Office Stealth</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas" aria-label="MPC Hostile Takeover 3D game view"></canvas>
+      <div id="danger-vignette" aria-hidden="true"></div>
+      <div id="labels" aria-hidden="true"></div>
+
+      <!-- ============================== IN-GAME HUD ============================== -->
+      <div id="hud" class="hidden">
+        <div id="left-stack" class="hud-col">
+          <section id="objective-card" class="hud-card">
+            <div class="card-kicker"><span class="live-dot"></span><span id="objective-kicker">ACTIVE CONTRACT</span></div>
+            <div class="target-row">
+              <div class="target-badge" id="target-badge">TARGET</div>
+              <div class="target-copy">
+                <div id="target-name">—</div>
+                <div id="target-role">—</div>
+              </div>
+            </div>
+            <div id="clue-track" class="clue-track hidden"></div>
+            <div id="objective-status" class="objective-status">Get close and press <kbd>E</kbd> to eliminate.</div>
+            <div id="phone-chip" class="phone-chip">
+              <span class="phone-ico" aria-hidden="true">📱</span>
+              <span id="phone-status" class="phone-status">No burner hidden yet</span>
+              <button id="phone-btn" class="phone-btn" type="button">HIDE PHONE <kbd>Q</kbd></button>
+            </div>
+            <div class="objective-head-tools">
+              <button id="dossier-btn" class="mini-link" type="button">📁 DOSSIER <kbd>I</kbd></button>
+            </div>
+            <button id="sign-next-btn" class="mini-cta hidden" type="button">SIGN NEXT CONTRACT</button>
+          </section>
+
+          <section id="alert-card" class="hud-card">
+            <div class="alert-head">
+              <span class="eye-icon">◉</span>
+              <span id="alert-label">UNDER THE RADAR</span>
+              <span id="alert-pct" class="alert-pct">0%</span>
+            </div>
+            <div class="meter-track" aria-hidden="true"><div id="alert-fill" class="meter-fill"></div></div>
+            <div id="alert-sub" class="alert-sub">How close security is to finding you. Stay behind cover. Crouch to hide.</div>
+          </section>
+        </div>
+
+        <section id="topbar" class="hud-card">
+          <div class="room-block">
+            <span class="tiny-label">ROOM</span>
+            <strong id="room-code">SYNERGY</strong>
+          </div>
+          <div class="topbar-divider"></div>
+          <div class="room-block">
+            <span class="tiny-label">AGENTS ON THE FLOOR</span>
+            <strong id="agent-count">1</strong>
+          </div>
+          <button id="copy-invite-btn" class="icon-btn" type="button" title="Copy invite link">COPY LINK</button>
+        </section>
+
+        <div id="spotted-banner" class="hidden">SPOTTED <span>break line of sight!</span></div>
+
+        <div id="right-stack" class="hud-col">
+          <section id="cash-card" class="hud-card">
+            <span class="tiny-label">SESSION HAUL</span>
+            <strong id="cash-amount">$0</strong>
+            <span id="cash-sub">Clock in. Cash out.</span>
+          </section>
+
+          <aside id="minimap-panel" class="hud-card">
+            <div class="minimap-head">
+              <span>OFFICE MAP</span>
+              <span class="map-legend"><i class="dot you"></i>You <i class="dot target"></i>Target <i class="dot guard"></i>Sec</span>
+            </div>
+            <canvas id="minimap" aria-label="Office minimap"></canvas>
+          </aside>
+        </div>
+
+        <div id="interact-hint" class="hidden"><kbd id="interact-key">E</kbd><span id="interact-text">Interact</span></div>
+
+        <div id="controls-bar">
+          <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</span>
+          <span><kbd>Shift</kbd> Crouch</span>
+          <span><kbd>Space</kbd> Sprint</span>
+          <span><kbd>E</kbd> Interact</span>
+          <span><kbd>Q</kbd> Hide phone</span>
+          <span><kbd>I</kbd> Dossier</span>
+        </div>
+
+        <div id="feed" aria-live="polite"></div>
+      </div>
+
+      <!-- ============================== TOUCH CONTROLS ============================== -->
+      <div id="touch-controls" class="hidden" aria-hidden="true">
+        <div id="joystick-zone">
+          <div id="joystick-base"><div id="joystick-knob"></div></div>
+        </div>
+        <div id="touch-actions">
+          <div class="touch-small-row">
+            <button id="touch-phone-btn" class="touch-btn small" type="button" aria-label="Hide burner phone">📱<small>PHONE</small></button>
+            <button id="touch-crouch-btn" class="touch-btn small" type="button" aria-label="Toggle crouch">CROUCH</button>
+            <button id="touch-sprint-btn" class="touch-btn small" type="button" aria-label="Toggle sprint">SPRINT</button>
+          </div>
+          <button id="touch-action-btn" class="touch-btn action" type="button" aria-label="Primary action">
+            <span id="touch-action-label">E</span>
+            <small id="touch-action-sub">INTERACT</small>
+          </button>
+        </div>
+      </div>
+
+      <!-- ============================== JAIL OVERLAY ============================== -->
+      <div id="jail-overlay" class="hidden" role="dialog" aria-label="Holding Cell B-2">
+        <div class="jail-top">
+          <div class="jail-stamp">HOLDING CELL B-2</div>
+          <div id="jail-guard-line" class="jail-guard-line">Big Tony: “Keep walkin’, pal. Cell B-2 has your name on it.”</div>
+        </div>
+
+        <div class="jail-panel">
+          <!-- Lockup: grabbing the key -->
+          <div id="jail-lockup" class="jail-phase">
+            <div class="jail-phase-title">LOCKUP · CELL DOOR CLOSES IN <span id="jail-lockup-count">3.0</span>s</div>
+            <p class="jail-copy">Big Tony is marching you down the stairs. <b>Swipe the key</b> off his belt before the bars slam shut!</p>
+            <div class="jail-timer" aria-hidden="true"><div id="jail-key-fill" class="jail-timer-fill"></div></div>
+            <div class="jail-lockup-row">
+              <button id="jail-grab-btn" class="jail-action danger" type="button">
+                <span class="ja-key">F</span>
+                <span class="ja-body"><span id="jail-grab-label" class="ja-title">GRAB THE KEY</span><small id="jail-grab-status">Key is clipped to his belt…</small></span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Cell: choose an escape route -->
+          <div id="jail-cell" class="jail-phase hidden">
+            <div class="jail-phase-title">LOCKED IN — PICK YOUR WAY OUT</div>
+            <p id="jail-cell-sub" class="jail-copy">Every cell has a weak spot. The duct always works.</p>
+            <div class="jail-routes">
+              <button id="jail-duct-btn" class="jail-action duct" type="button">
+                <span class="ja-key">E</span>
+                <span class="ja-body"><span class="ja-title">Crawl through the duct</span><small>Always works · slow &amp; quiet · 4.2s</small></span>
+              </button>
+              <button id="jail-key-btn" class="jail-action key" type="button" disabled>
+                <span class="ja-key">F</span>
+                <span class="ja-body"><span class="ja-title">Unlock with stolen key</span><small id="jail-key-sub">No key — you missed the grab</small></span>
+              </button>
+              <button id="jail-phone-btn" class="jail-action phone" type="button" disabled>
+                <span class="ja-key">Q</span>
+                <span class="ja-body"><span class="ja-title">Call your fixer</span><small id="jail-phone-sub">No burner hidden</small></span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Escaping: channel progress -->
+          <div id="jail-escaping" class="jail-phase hidden">
+            <div class="jail-phase-title" id="jail-escape-title">CRAWLING THROUGH THE DUCT…</div>
+            <div class="jail-timer big" aria-hidden="true"><div id="jail-escape-fill" class="jail-timer-fill"></div></div>
+            <div class="jail-escape-foot">
+              <span id="jail-escape-text">Keep quiet — Big Tony is sipping coffee.</span>
+              <span id="jail-escape-count">4.2s</span>
+            </div>
+            <div id="jail-bark" class="jail-bark"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============================== DOSSIER MODAL ============================== -->
+      <div id="dossier-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="dossier-title">
+        <div class="dossier-card">
+          <button id="dossier-close-btn" class="dossier-close" type="button" aria-label="Close dossier">✕</button>
+          <div class="dossier-kicker">SYNERGY DYNAMICS · CONFIDENTIAL FILE</div>
+          <div class="dossier-cols">
+            <section class="dossier-agent">
+              <div class="dossier-tag">YOUR OPERATIVE</div>
+              <div class="dossier-head">
+                <span id="dossier-agent-swatch" class="dossier-swatch"></span>
+                <div>
+                  <h2 id="dossier-title">—</h2>
+                  <span id="dossier-agent-role">—</span>
+                </div>
+              </div>
+              <p id="dossier-agent-backstory" class="dossier-text"></p>
+              <p class="dossier-motive"><b>WHY YOU'RE HERE</b><span id="dossier-agent-motive"></span></p>
+            </section>
+            <section class="dossier-target">
+              <div class="dossier-tag">TARGET FILE</div>
+              <div id="dossier-target-body"></div>
+            </section>
+          </div>
+          <div class="dossier-foot">Press <kbd>Esc</kbd> or <kbd>I</kbd> to close · collect clues to reveal unknown targets</div>
+        </div>
+      </div>
+
+      <!-- ============================== RESULT OVERLAY ============================== -->
+      <div id="result-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="result-title">
+        <div class="result-card">
+          <div class="result-burst" aria-hidden="true"></div>
+          <div class="result-kicker">CONTRACT CLOSED</div>
+          <h2 id="result-title">Target: <span id="result-target">—</span></h2>
+          <div class="result-total" id="result-total">$0</div>
+          <div class="result-breakdown">
+            <div><span>Base retainer</span><b id="result-base">$0</b></div>
+            <div><span>Ghost bonus</span><b id="result-ghost">$0</b></div>
+            <div><span>Speed bonus</span><b id="result-speed">$0</b></div>
+            <div><span>Time on the clock</span><b id="result-time">0s</b></div>
+          </div>
+          <div class="result-actions">
+            <button id="next-contract-btn" class="btn primary" type="button">NEXT CONTRACT <span class="btn-arrow">→</span></button>
+            <button id="walk-btn" class="btn ghost" type="button">WALK IT OFF</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============================== MAIN MENU ============================== -->
+      <div id="menu" class="overlay">
+        <div class="menu-panel">
+          <div class="brand-row">
+            <div class="brand-badge">MPC</div>
+            <div class="brand-copy">
+              <span class="brand-eyebrow">SYNERGY DYNAMICS PRESENTS</span>
+              <h1>HOSTILE<br /><em>TAKEOVER</em></h1>
+            </div>
+          </div>
+          <p class="tagline">The office is a battlefield. Mind the carpet.</p>
+          <div class="feature-pills">
+            <span>ONLINE CO-OP · UP TO 8</span><span>DESKTOP + MOBILE CROSSPLAY</span><span>CARTOON STEALTH</span>
+          </div>
+
+          <form id="join-form" autocomplete="off">
+            <div class="field-label">CHOOSE YOUR MPC <span class="hint">each operative has a score to settle</span></div>
+            <div id="agent-grid" class="agent-grid" role="radiogroup" aria-label="Choose your operative"></div>
+            <div id="agent-story" class="agent-story" aria-live="polite">
+              <div class="agent-story-head"><b id="agent-story-name">—</b><span id="agent-story-role">—</span></div>
+              <p id="agent-story-backstory"></p>
+              <p class="agent-motive"><span>WHY YOU'RE HERE</span><em id="agent-story-motive"></em></p>
+            </div>
+
+            <label class="field-label" for="name-input">AGENT NAME</label>
+            <input id="name-input" class="text-input" name="name" maxlength="14" placeholder="e.g. Agent Mango" spellcheck="false" />
+
+            <label class="field-label" for="room-input">ROOM CODE <span class="hint">share it — phones and desktops share a room</span></label>
+            <div class="room-row">
+              <input id="room-input" class="text-input room-input" name="room" maxlength="12" placeholder="SYNERGY" value="SYNERGY" spellcheck="false" />
+              <button type="button" id="new-room-btn" class="btn small ghost" title="Generate a fresh room code">NEW CODE</button>
+            </div>
+
+            <div id="menu-error" class="menu-error hidden" role="alert"></div>
+
+            <button type="submit" id="clock-in-btn" class="btn primary big" disabled>
+              <span id="clock-in-label">CONNECTING…</span><span class="btn-arrow">→</span>
+            </button>
+          </form>
+
+          <div class="how-to">
+            <div class="how-step">
+              <span class="step-num">1</span>
+              <div><b>Check in</b><small>Print a contractor ID at the badge kiosk, then scan it at the turnstile.</small></div>
+            </div>
+            <div class="how-step">
+              <span class="step-num">2</span>
+              <div><b>Find the target</b><small>Top brass? Chase them down. Cold case? Follow the yellow clues.</small></div>
+            </div>
+            <div class="how-step">
+              <span class="step-num">3</span>
+              <div><b>Stay off the radar</b><small>Crouch behind desks. Hide a burner phone before you get caught.</small></div>
+            </div>
+            <div class="how-step">
+              <span class="step-num">4</span>
+              <div><b>Break out &amp; cash out</b><small>Stuck in Holding Cell B-2? Duct, phone or stolen key. Then ride the elevator out.</small></div>
+            </div>
+          </div>
+
+          <div class="menu-foot">
+            <button type="button" id="menu-mute-btn" class="sound-toggle">SOUND: ON</button>
+            <span>Keys: WASD move · Shift crouch · Space sprint · E interact · Q hide phone · F key · I dossier<br />Phones: left stick + touch buttons — same room, same lobby.</span>
+          </div>
+        </div>
+        <div class="menu-side-note">ALL EMPLOYEES MUST WASH HANDS<br />AND SIGN A NON-DISCLOSURE AGREEMENT</div>
+      </div>
+
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"><span id="toast-icon">💼</span><span id="toast-text"></span></div>
+      <button id="mute-btn" class="mute-fab hidden" type="button" title="Toggle sound" aria-label="Toggle sound">♪</button>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

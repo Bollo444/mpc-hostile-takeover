@@ -1,0 +1,31 @@
+{
+  "name": "mpc-hostile-takeover",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A cartoon 3D multiplayer office stealth game. Clock in, close your contract, don't get escorted out.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n server,client -c yellow,cyan \"tsx watch server/index.ts\" \"vite\"",
+    "build": "tsc --noEmit && vite build",
+    "start": "NODE_ENV=production tsx server/index.ts",
+    "test": "tsx --test tests/logic.test.ts tests/integration.test.ts",
+    "test:e2e": "tsx tests/e2e.ts"
+  },
+  "dependencies": {
+    "three": "^0.187.0",
+    "tsx": "^4.23.16",
+    "ws": "^8.23.3"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.187.0",
+    "@types/ws": "^8.18.2",
+    "concurrently": "^10.1.0",
+    "playwright-core": "^1.66.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
+  }
+}
