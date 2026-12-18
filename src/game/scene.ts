@@ -16,6 +16,63 @@ export interface ScreenPoint {
   visible: boolean;
 }
 
+export type CameraModeId = 'chase' | 'close' | 'high' | 'top';
+
+export interface CameraModeDef {
+  id: CameraModeId;
+  label: string;
+  shortLabel: string;
+  hint: string;
+  fov: number;
+  rig: {
+    dist: number;
+    height: number;
+    ahead: number;
+    lookY: number;
+    minDist: number;
+    collision: boolean;
+  };
+}
+
+export const CAMERA_MODES: readonly CameraModeDef[] = [
+  {
+    id: 'chase',
+    label: 'CHASE',
+    shortLabel: 'CHASE',
+    hint: 'Classic behind-the-agent view',
+    fov: 54,
+    rig: { dist: 4.9, height: 2.85, ahead: 1.1, lookY: 1.45, minDist: 1.45, collision: true },
+  },
+  {
+    id: 'close',
+    label: 'CLOSE',
+    shortLabel: 'CLOSE',
+    hint: 'Tighter over-the-shoulder framing',
+    fov: 50,
+    rig: { dist: 3.55, height: 2.25, ahead: 0.7, lookY: 1.3, minDist: 1.2, collision: true },
+  },
+  {
+    id: 'high',
+    label: 'HIGH',
+    shortLabel: 'HIGH',
+    hint: 'Raised angle with a wider view',
+    fov: 56,
+    rig: { dist: 6.4, height: 5.6, ahead: 1.7, lookY: 0.8, minDist: 2.1, collision: false },
+  },
+  {
+    id: 'top',
+    label: 'TOP-DOWN',
+    shortLabel: 'TOP',
+    hint: 'Overhead tactical view',
+    fov: 48,
+    rig: { dist: 4.2, height: 12.0, ahead: 0.35, lookY: 0.0, minDist: 3.4, collision: false },
+  },
+];
+
+export function cameraModeDef(id: CameraModeId): CameraModeDef {
+  return CAMERA_MODES.find((mode) => mode.id === id) ?? CAMERA_MODES[0]!;
+}
+
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
 }
@@ -41,6 +98,7 @@ export class GameView {
   area: AreaId = 'ground';
   private zoom = 1;
   private zoomTarget = 1;
+  private cameraModeId: CameraModeId = 'chase';
   /** Camera orbit yaw; sits behind the agent along their facing direction. */
   private camYaw = Math.PI;
   private readonly look = new THREE.Vector3(64, 0, 48);
@@ -132,13 +190,34 @@ export class GameView {
     this.renderer.setSize(w, h, false);
     const aspect = w / Math.max(1, h);
     this.camera.aspect = aspect;
-    // Wider vertical FOV on portrait phones keeps the agent and the room ahead readable.
-    this.camera.fov = aspect < 0.8 ? 63 : aspect < 1.15 ? 59 : 54;
-    this.camera.updateProjectionMatrix();
+    this.refreshLens();
+  }
+
+  /** Pick the field of view for the active camera preset, widening it on portrait phones. */
+  private refreshLens(): void {
+    const aspect = this.camera.aspect;
+    const portraitBoost = aspect < 0.8 ? 9 : aspect < 1.15 ? 5 : 0;
+    const base = this.basementMode ? 54 : cameraModeDef(this.cameraModeId).fov;
+    const next = base + portraitBoost;
+    if (this.camera.fov !== next) {
+      this.camera.fov = next;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   get cameraYaw(): number {
     return this.camYaw;
+  }
+
+  get cameraMode(): CameraModeId {
+    return this.cameraModeId;
+  }
+
+  /** Switch between the office camera presets (the basement set keeps its own framing). */
+  setCameraMode(mode: CameraModeId): void {
+    if (this.cameraModeId === mode) return;
+    this.cameraModeId = mode;
+    this.refreshLens();
   }
 
   /** The currently displayed floor / ground-floor world. */
@@ -176,6 +255,7 @@ export class GameView {
     this.basementMode = on;
     for (const id of AREA_IDS) this.worlds[id].group.visible = id === this.area && !on;
     this.basement.setVisible(on);
+    this.refreshLens();
   }
 
   zoomBy(delta: number): void {
@@ -223,32 +303,35 @@ export class GameView {
       if (focus?.yaw !== undefined) {
         this.camYaw = lerpAngle(this.camYaw, focus.yaw, 1 - Math.exp(-dt * 7));
       }
+      const rig = cameraModeDef(this.cameraModeId).rig;
       const tall = aspect < 1 ? clamp(1 / aspect, 1, 1.25) : 1;
-      const dist = 4.9 * this.zoom * tall;
-      const height = aspect < 1 ? 3.05 : 2.85;
+      const dist = rig.dist * this.zoom * tall;
+      const height = rig.height + (aspect < 1 ? (rig.height > 5 ? 0.45 : 0.2) : 0);
       const fwdX = Math.sin(this.camYaw);
       const fwdZ = Math.cos(this.camYaw);
       const backX = -fwdX;
       const backZ = -fwdZ;
-      // Pull the camera in when an interior wall or tall prop sits between it and the agent.
+      // Pull shoulder-level cameras in when an interior wall or tall prop sits between them and the agent.
       let d = dist;
-      const maxCheck = dist * 0.72;
-      const def = areaDef(this.area);
-      for (let s = 0.7; s <= maxCheck; s += 0.28) {
-        const px = fx + backX * s;
-        const pz = fz + backZ * s;
-        const col = Math.floor(px / TILE);
-        const row = Math.floor(pz / TILE);
-        if (row === def.rowsCount - 1) continue; // south edge is a low cutaway ledge, not a wall
-        if (col < 0 || col >= def.cols || row < 0 || row >= def.rowsCount || blocksCameraAt(this.area, col, row)) {
-          d = Math.max(1.45, s - 0.4);
-          break;
+      if (rig.collision) {
+        const maxCheck = dist * 0.72;
+        const def = areaDef(this.area);
+        for (let s = 0.7; s <= maxCheck; s += 0.28) {
+          const px = fx + backX * s;
+          const pz = fz + backZ * s;
+          const col = Math.floor(px / TILE);
+          const row = Math.floor(pz / TILE);
+          if (row === def.rowsCount - 1) continue; // south edge is a low cutaway ledge, not a wall
+          if (col < 0 || col >= def.cols || row < 0 || row >= def.rowsCount || blocksCameraAt(this.area, col, row)) {
+            d = Math.max(rig.minDist, s - 0.4);
+            break;
+          }
         }
       }
       const cx = fx + backX * d;
       const cz = fz + backZ * d;
       this.desiredPos.set(cx, height, cz);
-      this.desiredLook.set(fx + fwdX * 1.1, 1.45, fz + fwdZ * 1.1);
+      this.desiredLook.set(fx + fwdX * rig.ahead, rig.lookY, fz + fwdZ * rig.ahead);
       const k = 1 - Math.exp(-dt * 9);
       this.camera.position.lerp(this.desiredPos, k);
       this.look.lerp(this.desiredLook, 1 - Math.exp(-dt * 12));

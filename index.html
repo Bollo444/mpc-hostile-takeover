@@ -23,35 +23,49 @@
       <div id="hud" class="hidden">
         <div id="left-stack" class="hud-col">
           <section id="objective-card" class="hud-card">
-            <div class="card-kicker"><span class="live-dot"></span><span id="objective-kicker">ACTIVE CONTRACT</span></div>
-            <div class="target-row">
-              <div class="target-badge" id="target-badge">TARGET</div>
-              <div class="target-copy">
-                <div id="target-name">—</div>
-                <div id="target-role">—</div>
+            <button class="panel-toggle" type="button" data-panel-toggle="objective" aria-expanded="true" aria-controls="objective-body" aria-label="Collapse objective panel" title="Collapse objective panel">▾</button>
+            <div class="panel-summary">
+              <span id="objective-mini-badge" class="summary-pill">TARGET</span>
+              <span id="objective-mini-text" class="summary-text">—</span>
+            </div>
+            <div id="objective-body" class="panel-body">
+              <div class="card-kicker"><span class="live-dot"></span><span id="objective-kicker">ACTIVE CONTRACT</span></div>
+              <div class="target-row">
+                <div class="target-badge" id="target-badge">TARGET</div>
+                <div class="target-copy">
+                  <div id="target-name">—</div>
+                  <div id="target-role">—</div>
+                </div>
               </div>
+              <div id="clue-track" class="clue-track hidden"></div>
+              <div id="objective-status" class="objective-status">Get close and press <kbd>E</kbd> to eliminate.</div>
+              <div id="phone-chip" class="phone-chip">
+                <span class="phone-ico" aria-hidden="true">📱</span>
+                <span id="phone-status" class="phone-status">Burner ready. If caught, hide it during lockup.</span>
+                <button id="phone-btn" class="phone-btn" type="button" disabled>ON YOU</button>
+              </div>
+              <div class="objective-head-tools">
+                <button id="dossier-btn" class="mini-link" type="button">📁 DOSSIER <kbd>I</kbd></button>
+              </div>
+              <button id="sign-next-btn" class="mini-cta hidden" type="button">SIGN NEXT CONTRACT</button>
             </div>
-            <div id="clue-track" class="clue-track hidden"></div>
-            <div id="objective-status" class="objective-status">Get close and press <kbd>E</kbd> to eliminate.</div>
-            <div id="phone-chip" class="phone-chip">
-              <span class="phone-ico" aria-hidden="true">📱</span>
-              <span id="phone-status" class="phone-status">Burner ready. If caught, hide it during lockup.</span>
-              <button id="phone-btn" class="phone-btn" type="button" disabled>ON YOU</button>
-            </div>
-            <div class="objective-head-tools">
-              <button id="dossier-btn" class="mini-link" type="button">📁 DOSSIER <kbd>I</kbd></button>
-            </div>
-            <button id="sign-next-btn" class="mini-cta hidden" type="button">SIGN NEXT CONTRACT</button>
           </section>
 
           <section id="alert-card" class="hud-card">
-            <div class="alert-head">
-              <span class="eye-icon">◉</span>
-              <span id="alert-label">UNDER THE RADAR</span>
-              <span id="alert-pct" class="alert-pct">0%</span>
+            <button class="panel-toggle" type="button" data-panel-toggle="alert" aria-expanded="true" aria-controls="alert-body" aria-label="Collapse security panel" title="Collapse security panel">▾</button>
+            <div class="panel-summary">
+              <span class="summary-pill alert-mini-pill" aria-hidden="true">◉</span>
+              <span id="alert-mini-text" class="summary-text">UNDER THE RADAR · 0%</span>
             </div>
-            <div class="meter-track" aria-hidden="true"><div id="alert-fill" class="meter-fill"></div></div>
-            <div id="alert-sub" class="alert-sub">How close security is to finding you. Stay behind cover. Crouch to hide.</div>
+            <div id="alert-body" class="panel-body">
+              <div class="alert-head">
+                <span class="eye-icon">◉</span>
+                <span id="alert-label">UNDER THE RADAR</span>
+                <span id="alert-pct" class="alert-pct">0%</span>
+              </div>
+              <div class="meter-track" aria-hidden="true"><div id="alert-fill" class="meter-fill"></div></div>
+              <div id="alert-sub" class="alert-sub">How close security is to finding you. Stay behind cover. Crouch to hide.</div>
+            </div>
           </section>
         </div>
 
@@ -71,23 +85,38 @@
             <strong id="area-name">GROUND FLOOR</strong>
           </div>
           <button id="copy-invite-btn" class="icon-btn" type="button" title="Copy invite link">COPY LINK</button>
+          <button id="camera-cycle-btn" class="icon-btn camera-btn" type="button" title="Camera view: Chase (C)" aria-label="Camera view Chase — switch camera view">
+            <span aria-hidden="true">📷</span> <span id="camera-cycle-label">CHASE</span>
+          </button>
+          <button id="hud-toggle-btn" class="icon-btn hud-toggle-btn" type="button" title="Collapse HUD panels (H)" aria-label="Collapse HUD panels" aria-pressed="false">
+            <span id="hud-toggle-text">HIDE HUD</span><span id="hud-toggle-icon" class="hud-toggle-icon" aria-hidden="true">▾</span>
+          </button>
         </section>
 
         <div id="spotted-banner" class="hidden">SPOTTED <span>break line of sight!</span></div>
 
         <div id="right-stack" class="hud-col">
           <section id="cash-card" class="hud-card">
-            <span class="tiny-label">SESSION HAUL</span>
-            <strong id="cash-amount">$0</strong>
-            <span id="cash-sub">Clock in. Cash out.</span>
+            <button class="panel-toggle" type="button" data-panel-toggle="cash" aria-expanded="true" aria-controls="cash-body" aria-label="Collapse cash panel" title="Collapse cash panel">▾</button>
+            <div class="panel-summary">
+              <span id="cash-mini-text" class="summary-text">SESSION HAUL · $0</span>
+            </div>
+            <div id="cash-body" class="panel-body">
+              <span class="tiny-label">SESSION HAUL</span>
+              <strong id="cash-amount">$0</strong>
+              <span id="cash-sub">Clock in. Cash out.</span>
+            </div>
           </section>
 
           <aside id="minimap-panel" class="hud-card">
             <div class="minimap-head">
               <span>AREA MAP</span>
               <span class="map-legend"><i class="dot you"></i>You <i class="dot target"></i>Target <i class="dot guard"></i>Sec</span>
+              <button class="panel-toggle inline" type="button" data-panel-toggle="minimap" aria-expanded="true" aria-controls="minimap-body" aria-label="Collapse minimap" title="Collapse minimap">▾</button>
             </div>
-            <canvas id="minimap" aria-label="Office minimap"></canvas>
+            <div id="minimap-body" class="panel-body">
+              <canvas id="minimap" aria-label="Office minimap"></canvas>
+            </div>
           </aside>
         </div>
 
@@ -99,7 +128,7 @@
           <span><kbd>Space</kbd> Sprint</span>
           <span><kbd>E</kbd> Interact / Elevator</span>
           <span><kbd>I</kbd> Dossier</span>
-          <span>📷 Camera follows behind you</span>
+          <span><kbd>C</kbd> Camera · <kbd>H</kbd> HUD</span>
         </div>
 
         <div id="feed" aria-live="polite"></div>
@@ -293,6 +322,9 @@
               <button type="button" id="new-room-btn" class="btn small ghost" title="Generate a fresh room code">NEW CODE</button>
             </div>
 
+            <div class="field-label" id="camera-options-label">CAMERA VIEW <span class="hint">pick what feels comfortable · switch in-game with C</span></div>
+            <div id="camera-options" class="camera-options" role="radiogroup" aria-labelledby="camera-options-label"></div>
+
             <div id="menu-error" class="menu-error hidden" role="alert"></div>
 
             <button type="submit" id="clock-in-btn" class="btn primary big" disabled>
@@ -321,7 +353,7 @@
 
           <div class="menu-foot">
             <button type="button" id="menu-mute-btn" class="sound-toggle">SOUND: ON</button>
-            <span>Keys: WASD move (camera-relative) · Shift crouch · Space sprint · E interact / elevator · F key · I dossier<br />Phones: left stick + multi-touch buttons — same room, same building and grounds.</span>
+            <span>Keys: WASD move (camera-relative) · Shift crouch · Space sprint · E interact / elevator · F key · I dossier · C camera · H hide HUD<br />Phones: left stick + multi-touch buttons — same room, same building and grounds.</span>
           </div>
         </div>
         <div class="menu-side-note">ALL EMPLOYEES MUST WASH HANDS<br />AND SIGN A NON-DISCLOSURE AGREEMENT</div>

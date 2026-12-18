@@ -54,7 +54,7 @@ import { AudioEngine } from './game/audio';
 import { createGuardRig, createNpcRig, createPlayerRig, type CharacterRig } from './game/characters';
 import { escapeHtml, LabelLayer, type LabelSpec } from './game/labels';
 import { Minimap } from './game/minimap';
-import { GameView } from './game/scene';
+import { CAMERA_MODES, GameView, type CameraModeId } from './game/scene';
 import { VisionCone } from './game/vision';
 
 // ------------------------------------------------------------------ DOM refs
@@ -86,6 +86,8 @@ const agentStoryMotive = $('agent-story-motive');
 
 const hudEl = $('hud');
 const objectiveCard = $('objective-card');
+const objectiveMiniBadge = $('objective-mini-badge');
+const objectiveMiniText = $('objective-mini-text');
 const objectiveKicker = $('objective-kicker');
 const targetBadge = $('target-badge');
 const targetNameEl = $('target-name');
@@ -101,10 +103,18 @@ const roomCodeEl = $('room-code');
 const agentCountEl = $('agent-count');
 const areaNameEl = $('area-name');
 const copyInviteBtn = $<HTMLButtonElement>('copy-invite-btn');
+const cameraCycleBtn = $<HTMLButtonElement>('camera-cycle-btn');
+const cameraCycleLabel = $('camera-cycle-label');
+const hudToggleBtn = $<HTMLButtonElement>('hud-toggle-btn');
+const hudToggleText = $('hud-toggle-text');
+const hudToggleIcon = $('hud-toggle-icon');
+const cameraOptionsEl = $('camera-options');
 const spottedBanner = $('spotted-banner');
 const cashAmountEl = $('cash-amount');
+const cashMiniText = $('cash-mini-text');
 const cashSubEl = $('cash-sub');
 const alertCard = $('alert-card');
+const alertMiniText = $('alert-mini-text');
 const alertLabel = $('alert-label');
 const alertPct = $('alert-pct');
 const alertFill = $('alert-fill');
@@ -184,6 +194,7 @@ const toastEl = $('toast');
 const toastIcon = $('toast-icon');
 const toastText = $('toast-text');
 const muteFab = $<HTMLButtonElement>('mute-btn');
+const panelToggleBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-panel-toggle]'));
 
 // ------------------------------------------------------------------ engines
 
@@ -304,6 +315,19 @@ let lastBark: { text: string; guardId: string; until: number } | null = null;
 let lastEscapeAction: JailAction | null = null;
 let basementGuardYaw = 0;
 const keys = new Set<string>();
+
+type HudPanelId = 'objective' | 'alert' | 'cash' | 'minimap';
+const HUD_PANELS: readonly HudPanelId[] = ['objective', 'alert', 'cash', 'minimap'];
+const HUD_PANEL_CARDS: Record<HudPanelId, string> = {
+  objective: 'objective-card',
+  alert: 'alert-card',
+  cash: 'cash-card',
+  minimap: 'minimap-panel',
+};
+const panelCollapsed: Record<HudPanelId, boolean> = { objective: false, alert: false, cash: false, minimap: false };
+let hudMinimal = false;
+let cameraModeId: CameraModeId = 'chase';
+const menuCameraBtns: HTMLButtonElement[] = [];
 
 const ZERO_INPUT: ClientInput = { dx: 0, dz: 0, crouch: false, sprint: false };
 
@@ -1228,6 +1252,120 @@ function updateMuteUi(): void {
   muteFab.title = muted ? 'Unmute sound' : 'Mute sound';
 }
 
+// ------------------------------------------------------- camera + HUD prefs
+
+function readStored(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // ignore storage failures
+  }
+}
+
+function setCameraMode(id: CameraModeId, persist = true, announce = false): void {
+  const def = CAMERA_MODES.find((mode) => mode.id === id);
+  if (!def) return;
+  cameraModeId = def.id;
+  view.setCameraMode(def.id);
+  setText(cameraCycleLabel, def.shortLabel);
+  cameraCycleBtn.title = `Camera view: ${def.label} (C)`;
+  cameraCycleBtn.setAttribute('aria-label', `Camera view: ${def.label}. Switch camera view`);
+  for (const btn of menuCameraBtns) {
+    const on = btn.dataset.camera === def.id;
+    btn.classList.toggle('selected', on);
+    btn.setAttribute('aria-checked', on ? 'true' : 'false');
+  }
+  if (persist) writeStored('mpc-camera-view', def.id);
+  if (announce && joined) showToast(`Camera view: ${def.label} — ${def.hint}.`, '📷', 1900);
+}
+
+function cycleCameraMode(): void {
+  const index = CAMERA_MODES.findIndex((mode) => mode.id === cameraModeId);
+  const next = CAMERA_MODES[(index + 1) % CAMERA_MODES.length]!;
+  setCameraMode(next.id, true, true);
+}
+
+function buildCameraOptions(): void {
+  cameraOptionsEl.innerHTML = '';
+  menuCameraBtns.length = 0;
+  for (const mode of CAMERA_MODES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'camera-opt';
+    btn.dataset.camera = mode.id;
+    btn.setAttribute('role', 'radio');
+    btn.innerHTML = `<b>${mode.label}</b><small>${mode.hint}</small>`;
+    btn.addEventListener('click', () => {
+      audio.unlock();
+      audio.play('click');
+      setCameraMode(mode.id, true, false);
+    });
+    cameraOptionsEl.appendChild(btn);
+    menuCameraBtns.push(btn);
+  }
+  setCameraMode(cameraModeId, false, false);
+}
+
+function applyPanelUi(id: HudPanelId): void {
+  const card = $(HUD_PANEL_CARDS[id]);
+  const collapsed = panelCollapsed[id];
+  card.classList.toggle('collapsed', collapsed);
+  const btn = panelToggleBtns.find((item) => item.dataset.panelToggle === id);
+  if (!btn) return;
+  btn.textContent = collapsed ? '▸' : '▾';
+  btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+  const name = id === 'alert' ? 'security' : id === 'minimap' ? 'minimap' : id;
+  const label = `${collapsed ? 'Expand' : 'Collapse'} ${name} panel`;
+  btn.setAttribute('aria-label', label);
+  btn.title = label;
+}
+
+function setPanelCollapsed(id: HudPanelId, collapsed: boolean): void {
+  panelCollapsed[id] = collapsed;
+  writeStored(`mpc-hud-${id}`, collapsed ? '1' : '0');
+  applyPanelUi(id);
+}
+
+function applyHudMinimalUi(): void {
+  appEl.classList.toggle('hud-minimal', hudMinimal);
+  hudToggleBtn.setAttribute('aria-pressed', hudMinimal ? 'true' : 'false');
+  setText(hudToggleText, hudMinimal ? 'SHOW HUD' : 'HIDE HUD');
+  hudToggleIcon.textContent = hudMinimal ? '▴' : '▾';
+  const title = hudMinimal ? 'Show HUD panels (H)' : 'Collapse HUD panels (H)';
+  hudToggleBtn.title = title;
+  hudToggleBtn.setAttribute('aria-label', title);
+}
+
+function setHudMinimal(value: boolean): void {
+  hudMinimal = value;
+  writeStored('mpc-hud-minimal', value ? '1' : '0');
+  applyHudMinimalUi();
+}
+
+function toggleHudMinimal(): void {
+  setHudMinimal(!hudMinimal);
+  audio.unlock();
+  audio.play('click');
+  showToast(hudMinimal ? 'HUD hidden — press H or tap ▴ to bring it back.' : 'HUD restored.', hudMinimal ? '👁️' : '🖥️', 1700);
+}
+
+function initHudPrefs(): void {
+  for (const id of HUD_PANELS) {
+    panelCollapsed[id] = readStored(`mpc-hud-${id}`) === '1';
+    applyPanelUi(id);
+  }
+  hudMinimal = readStored('mpc-hud-minimal') === '1';
+  applyHudMinimalUi();
+}
+
 function randomName(): string {
   const names = ['Mango', 'Pickles', 'Nova', 'Biscuit', 'Goose', 'Pepper', 'Waffle', 'Socks', 'Fable', 'Sprout', 'Noodle', 'Zesty'];
   return `${names[Math.floor(Math.random() * names.length)]} ${Math.floor(10 + Math.random() * 89)}`;
@@ -1470,6 +1608,22 @@ window.addEventListener('keydown', (event) => {
     }
     return;
   }
+  if (event.code === 'KeyH' && !event.repeat) {
+    if (joined && !dossierOpen && !resultOpen && !basementActive) {
+      event.preventDefault();
+      toggleHudMinimal();
+    }
+    return;
+  }
+  if (event.code === 'KeyC' && !event.repeat) {
+    if (joined && !dossierOpen && !resultOpen && !basementActive) {
+      event.preventDefault();
+      audio.unlock();
+      audio.play('click');
+      cycleCameraMode();
+    }
+    return;
+  }
   if (!joined || dossierOpen || resultOpen) return;
 
   const jail = privateState?.jail;
@@ -1618,6 +1772,26 @@ copyInviteBtn.addEventListener('click', () => {
   copyInvite();
 });
 
+cameraCycleBtn.addEventListener('click', () => {
+  audio.unlock();
+  audio.play('click');
+  cycleCameraMode();
+});
+
+hudToggleBtn.addEventListener('click', () => {
+  toggleHudMinimal();
+});
+
+for (const btn of panelToggleBtns) {
+  btn.addEventListener('click', () => {
+    const id = btn.dataset.panelToggle as HudPanelId | undefined;
+    if (!id || !HUD_PANELS.includes(id)) return;
+    audio.unlock();
+    audio.play('click');
+    setPanelCollapsed(id, !panelCollapsed[id]);
+  });
+}
+
 signNextBtn.addEventListener('click', requestNextContract);
 nextContractBtn.addEventListener('click', requestNextContract);
 walkBtn.addEventListener('click', () => {
@@ -1713,6 +1887,10 @@ window.addEventListener('pointerdown', () => audio.unlock(), { once: true });
   nameInput.value = storedName || randomName();
   const queryRoom = new URLSearchParams(location.search).get('room');
   if (queryRoom) roomInput.value = sanitizeRoom(queryRoom);
+  const storedCamera = readStored('mpc-camera-view');
+  if (CAMERA_MODES.some((mode) => mode.id === storedCamera)) cameraModeId = storedCamera as CameraModeId;
+  buildCameraOptions();
+  initHudPrefs();
   buildAgentGrid();
   setConnectingUi(false);
   updateMuteUi();
@@ -2425,12 +2603,15 @@ function updateHud(): void {
     status = 'Your target is unavailable. Finish up and sign another contract.';
   }
   if (objectiveCard.dataset.cls !== cardClass) {
-    objectiveCard.className = `hud-card ${cardClass}`.trim();
+    objectiveCard.classList.remove('checkin', 'id-ready', 'exfil', 'closed', 'mystery');
+    if (cardClass) objectiveCard.classList.add(cardClass);
     objectiveCard.dataset.cls = cardClass;
   }
   setText(objectiveKicker, kicker);
   setText(targetBadge, badge);
   setText(targetNameEl, name);
+  setText(objectiveMiniBadge, badge);
+  setText(objectiveMiniText, `${name} · ${kicker}`);
   setText(targetRoleEl, targetDef ? `${targetDef.role} · ${areaDef(targetDef.area).shortName}` : role);
   setHtml(objectiveStatus, status);
   signNextBtn.classList.toggle('hidden', c.state !== 'closed');
@@ -2453,6 +2634,7 @@ function updateHud(): void {
 
   // ---- cash
   setText(cashAmountEl, formatMoney(you.cash));
+  setText(cashMiniText, `SESSION HAUL · ${formatMoney(you.cash)}`);
   let cashSub = 'Clock in. Cash out.';
   if (c.state === 'active') cashSub = c.ghost ? 'Ghost bonus intact: +$25,000' : 'Ghost bonus lost — stay unseen next time';
   else if (c.state === 'exfil') cashSub = c.ghost ? 'Ghost bonus intact. Get out clean.' : 'Ghost bonus lost. Just get out.';
@@ -2519,6 +2701,7 @@ function updateHud(): void {
     aSub = heat > 0.04 ? 'Someone is half-noticing you. Crouch behind cover.' : 'How close security is to finding you. Crouch behind desks to hide.';
   }
   setText(alertLabel, aLabel);
+  setText(alertMiniText, `${aLabel} · ${aPctNum}%`);
   setText(alertPct, `${aPctNum}%`);
   setText(alertSub, aSub);
   const fillWidth = `${Math.round(Math.max(0, Math.min(1, aPctNum / 100)) * 100)}%`;
@@ -2639,6 +2822,10 @@ requestAnimationFrame(frame);
   phoneUsed: privateState?.phoneUsed ?? false,
   phoneTaken: privateState?.phoneTaken ?? false,
   camYaw: +view.cameraYaw.toFixed(3),
+  cameraMode: cameraModeId,
+  cameraModes: CAMERA_MODES.map((mode) => mode.id),
+  hudMinimal,
+  hudPanels: { ...panelCollapsed },
   camera: {
     x: +view.camera.position.x.toFixed(2),
     y: +view.camera.position.y.toFixed(2),

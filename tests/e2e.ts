@@ -36,6 +36,10 @@ interface DebugShape {
   phoneUsed: boolean;
   phoneTaken: boolean;
   camYaw: number;
+  cameraMode: string;
+  cameraModes: string[];
+  hudMinimal: boolean;
+  hudPanels: { objective: boolean; alert: boolean; cash: boolean; minimap: boolean };
   camera: { x: number; y: number; z: number };
   jail: {
     phase: string;
@@ -663,6 +667,14 @@ async function run(): Promise<void> {
     assert.equal(await alice.locator('.agent-btn').count(), 6, 'six playable MPCs with backstories');
     assert.ok(((await alice.textContent('#agent-story-backstory')) ?? '').length > 30, 'agent backstory is shown');
     assert.ok(((await alice.textContent('#agent-story-motive')) ?? '').length > 20, 'agent motive is shown');
+    assert.equal(await alice.locator('.camera-opt').count(), 4, 'four camera views are offered in the menu');
+    await alice.click('.camera-opt[data-camera="high"]');
+    const menuHigh = await waitDebug(alice, (d) => d.cameraMode === 'high', 2000);
+    assert.deepEqual(menuHigh.cameraModes, ['chase', 'close', 'high', 'top']);
+    assert.equal(await alice.evaluate(() => localStorage.getItem('mpc-camera-view')), 'high', 'camera choice is saved');
+    assert.equal(await alice.getAttribute('.camera-opt[data-camera="high"]', 'aria-checked'), 'true');
+    await alice.click('.camera-opt[data-camera="chase"]');
+    await waitDebug(alice, (d) => d.cameraMode === 'chase', 2000);
     await alice.click('.agent-btn[data-agent-id="wrench"]');
     assert.equal((await alice.textContent('#agent-story-name')) ?? '', 'Wrench Okafor');
     assert.match((await alice.textContent('#agent-story-motive')) ?? '', /admin account/i);
@@ -735,6 +747,55 @@ async function run(): Promise<void> {
     assert.ok(aCam.camera.z > aCam.self!.z + 0.8, `camera starts behind Alice: cam z=${aCam.camera.z}, player z=${aCam.self!.z}`);
     assert.ok(aCam.camera.y > 1.6 && aCam.camera.y < 4.0, `camera is at shoulder height, not top-down: y=${aCam.camera.y}`);
     assert.ok(aCam.camYaw > 2.6 && aCam.camYaw < 3.7, `camera faces north from behind Alice: yaw=${aCam.camYaw}`);
+
+    // Camera presets: Close, High and Top-Down can be cycled in-game with the HUD button and C.
+    await alice.click('#camera-cycle-btn');
+    const aCloseCam = await waitDebug(
+      alice,
+      (d) => d.cameraMode === 'close' && !!d.self && d.camera.y > 1.9 && d.camera.y < 2.55 && d.camera.z > d.self.z + 0.8,
+      6000,
+    );
+    assert.ok(aCloseCam.camera.y < aCam.camera.y, `close view drops the camera nearer the agent: y=${aCloseCam.camera.y}`);
+    assert.equal(await alice.textContent('#camera-cycle-label'), 'CLOSE');
+    await alice.keyboard.press('c');
+    const aHighCam = await waitDebug(alice, (d) => d.cameraMode === 'high' && d.camera.y > 5.2, 6000);
+    assert.ok(aHighCam.camera.y > aCam.camera.y + 1.5, `high view raises the angle: y=${aHighCam.camera.y}`);
+    assert.equal(await alice.textContent('#camera-cycle-label'), 'HIGH');
+    await alice.keyboard.press('c');
+    const aTopCam = await waitDebug(alice, (d) => d.cameraMode === 'top' && d.camera.y > 11.2, 6000);
+    assert.ok(aTopCam.camera.y > aHighCam.camera.y + 3, `top-down view lifts overhead: y=${aTopCam.camera.y}`);
+    assert.equal(await alice.textContent('#camera-cycle-label'), 'TOP');
+    await alice.keyboard.press('c');
+    const aChaseAgain = await waitDebug(alice, (d) => d.cameraMode === 'chase' && d.camera.y > 2.4 && d.camera.y < 3.3, 7000);
+    assert.ok(aChaseAgain.camera.z > aChaseAgain.self!.z + 0.8, 'cycling returns to the chase camera behind Alice');
+    assert.equal(await alice.textContent('#camera-cycle-label'), 'CHASE');
+
+    // Collapsible HUD: individual cards collapse to summaries and H hides the side panels entirely.
+    assert.equal(await alice.isVisible('#alert-body'), true);
+    await alice.click('[data-panel-toggle="alert"]');
+    const collapsedAlert = await waitDebug(alice, (d) => d.hudPanels.alert, 2000);
+    assert.equal(collapsedAlert.hudPanels.alert, true);
+    assert.equal(await alice.isVisible('#alert-body'), false, 'collapsed panel hides its detailed body');
+    assert.equal(await alice.isVisible('#alert-mini-text'), true, 'collapsed panel keeps a compact summary');
+    assert.equal(await alice.getAttribute('[data-panel-toggle="alert"]', 'aria-expanded'), 'false');
+    assert.equal(await alice.evaluate(() => localStorage.getItem('mpc-hud-alert')), '1', 'collapsed panel state is saved');
+    await alice.click('[data-panel-toggle="alert"]');
+    await waitDebug(alice, (d) => !d.hudPanels.alert, 2000);
+    assert.equal(await alice.isVisible('#alert-body'), true, 'expanding the panel restores its body');
+    await alice.keyboard.press('h');
+    const aMinimal = await waitDebug(alice, (d) => d.hudMinimal, 2000);
+    assert.equal(aMinimal.hudMinimal, true);
+    assert.equal(await alice.isVisible('#left-stack'), false, 'hide-HUD hides the left card stack');
+    assert.equal(await alice.isVisible('#right-stack'), false, 'hide-HUD hides the right card stack');
+    assert.equal(await alice.isVisible('#controls-bar'), false, 'hide-HUD hides the desktop controls strip');
+    assert.equal(await alice.isVisible('#topbar'), true, 'top strip stays available to restore the HUD');
+    assert.equal(await alice.isVisible('#camera-cycle-btn'), true, 'camera switch stays reachable while HUD is hidden');
+    assert.equal(await alice.evaluate(() => localStorage.getItem('mpc-hud-minimal')), '1', 'hide-HUD state is saved');
+    await alice.click('#hud-toggle-btn');
+    await waitDebug(alice, (d) => !d.hudMinimal, 2000);
+    assert.equal(await alice.isVisible('#left-stack'), true, 'HUD cards return after restoring');
+    assert.equal(await alice.isVisible('#objective-card'), true);
+    assert.equal(await alice.isVisible('#controls-bar'), true);
 
     // -------------------------------------------------- desktop ID checkpoint
     // Spawn tile is beside the badge kiosk, so E prints the ID.
@@ -828,6 +889,32 @@ async function run(): Promise<void> {
     });
     assert.ok(mobileLayout.leftRight <= mobileLayout.rightLeft, `mobile HUD columns do not overlap: ${JSON.stringify(mobileLayout)}`);
     assert.ok(mobileLayout.topLeft >= 0 && mobileLayout.topRight <= mobileLayout.w, 'mobile topbar fits the viewport');
+
+    // Mobile touch controls for camera views and collapsible HUD cards.
+    for (let i = 0; i < 3; i++) await bob.click('#camera-cycle-btn');
+    const bTopCam = await waitDebug(bob, (d) => d.cameraMode === 'top' && d.camera.y > 11.2, 7000);
+    assert.ok(bTopCam.camera.y > 11.2, `top-down view is available on touch: y=${bTopCam.camera.y}`);
+    assert.equal(await bob.textContent('#camera-cycle-label'), 'TOP');
+    await bob.click('#camera-cycle-btn');
+    await waitDebug(bob, (d) => d.cameraMode === 'chase', 3000);
+    assert.equal(await bob.textContent('#camera-cycle-label'), 'CHASE');
+    await bob.click('[data-panel-toggle="alert"]');
+    const bCollapsed = await waitDebug(bob, (d) => d.hudPanels.alert, 2000);
+    assert.equal(bCollapsed.hudPanels.alert, true);
+    assert.equal(await bob.isVisible('#alert-body'), false, 'touch collapses an individual HUD card');
+    assert.equal(await bob.isVisible('#alert-mini-text'), true, 'touch keeps the compact alert summary');
+    await bob.click('[data-panel-toggle="alert"]');
+    await waitDebug(bob, (d) => !d.hudPanels.alert, 2000);
+    await bob.click('#hud-toggle-btn');
+    const bMinimal = await waitDebug(bob, (d) => d.hudMinimal, 2000);
+    assert.equal(bMinimal.hudMinimal, true);
+    assert.equal(await bob.isVisible('#left-stack'), false, 'mobile focus mode clears the left cards');
+    assert.equal(await bob.isVisible('#minimap-panel'), false, 'mobile focus mode clears the right cards');
+    assert.equal(await bob.isVisible('#touch-action-btn'), true, 'touch controls stay available while HUD is hidden');
+    assert.equal(await bob.isVisible('#topbar'), true, 'mobile top strip stays available to restore the HUD');
+    await bob.click('#hud-toggle-btn');
+    await waitDebug(bob, (d) => !d.hudMinimal, 2000);
+    assert.equal(await bob.isVisible('#minimap'), true, 'minimap returns after restoring the HUD');
 
     const aWithBob = await waitDebug(alice, (d) => d.players.length === 2, 8000);
     assert.deepEqual(aWithBob.players.map((p) => p.name).sort(), ['Alice', 'Bob']);

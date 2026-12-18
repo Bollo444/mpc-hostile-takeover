@@ -1,6 +1,6 @@
 # MPC: Hostile Takeover
 
-A cartoon 3D multiplayer office-stealth game for the browser — built for **desktop and mobile in the same shared room**. Pick an operative with a grudge, print a contractor ID to get past the lobby turnstile, then hunt your assigned target across **three floors and the surrounding grounds** (or crack a cold case from clues hidden around the building and the back lot). Stay off security's detection meter, walk out the front doors to explore the plaza and rear service lane, and ride the lobby elevator out with the payout. The camera rides behind your operative in **third person**, touch controls are **multi-touch** (move with the joystick while tapping buttons), and getting caught means an escort minigame with Big Tony: hide your burner by pattern while he marches you to **Holding Cell B-2**, then outsmart his suspicion checks to escape — the duct always stays available.
+A cartoon 3D multiplayer office-stealth game for the browser — built for **desktop and mobile in the same shared room**. Pick an operative with a grudge, print a contractor ID to get past the lobby turnstile, then hunt your assigned target across **three floors and the surrounding grounds** (or crack a cold case from clues hidden around the building and the back lot). Stay off security's detection meter, walk out the front doors to explore the plaza and rear service lane, and ride the lobby elevator out with the payout. The camera offers **four views** — Chase, Close, High and Top-Down — so you can pick what feels comfortable, the HUD cards collapse individually or all at once for more play space, touch controls are **multi-touch** (move with the joystick while tapping buttons), and getting caught means an escort minigame with Big Tony: hide your burner by pattern while he marches you to **Holding Cell B-2**, then outsmart his suspicion checks to escape — the duct always stays available.
 
 The office is a battlefield. Mind the carpet.
 
@@ -73,6 +73,8 @@ Their story is on the menu and in your in-game **Dossier** (`I` or the 📁 butt
 | `1` `2` `3` | Jail route shortcuts: duct / stolen key / burner phone |
 | `Space` / `Enter` / `E` / `F` / `1` during a stare-down | ACT NATURAL before Big Tony catches on |
 | `I` | Open/close the Dossier (agent backstory + target file) |
+| `C` | Cycle camera view: Chase → Close → High → Top-Down |
+| `H` | Hide/show all side HUD panels for more play space (top strip + prompts stay) |
 | `Esc` | Close the Dossier |
 | Mouse wheel | Zoom the camera (0.83×–1.35×) |
 
@@ -81,8 +83,22 @@ Their story is on the menu and in your in-game **Dossier** (`I` or the 📁 butt
 - **Left thumb:** drag anywhere in the bottom-left joystick zone — the stick floats to your thumb. The camera pulls back automatically on tall portrait screens and follows behind your operative just like desktop.
 - **True multi-touch:** keep the joystick held with one thumb while tapping `CROUCH`, `SPRINT`, the context `E` button, the Dossier, or jail pattern/prompt buttons with another finger — the joystick stays active the whole time.
 - **Right thumb:** `CROUCH` and `SPRINT` toggles plus the big context button (`PRINT ID`, `SCAN ID`, `RIDE` elevators, `CLUE`, `HIT`, `EXTRACT`; it shows `LOCKED` at the elevator bank before you scan in). Burner hiding lives in the lockup panel with four arrow buttons; the HUD phone chip is status-only.
+- **Camera & HUD buttons:** tap `📷` in the top strip to cycle camera views, tap the `▾` corner buttons on HUD cards to collapse just that card, or tap the top-strip HUD button to hide every side panel while keeping the top strip, prompts, and touch controls.
 - Menus, agent picker, Dossier, result card, and the jail panel (including the arrow pad and **ACT NATURAL** prompt) are all touch-sized and responsive; the minimap stays visible in a compact corner card.
 - **Desktop and mobile players use the same room code and the same server room/lobby.** There is no separate mobile mode or server.
+
+### Camera views & collapsible HUD
+
+Pick a camera before clocking in from the **CAMERA VIEW** row on the main menu, or cycle in-game with `C` / the `📷` button in the top strip. Your choice is saved in the browser.
+
+- **CHASE** — classic behind-the-agent view at shoulder height (the default).
+- **CLOSE** — tighter over-the-shoulder framing; makes your operative larger on screen.
+- **HIGH** — raised, wider angle over desks and walls for spotting guards and targets sooner.
+- **TOP-DOWN** — overhead tactical view of the room around you.
+
+The camera still turns behind your operative, keeps movement camera-relative, and wheel zoom works in every view. The basement holding cell keeps its dedicated framing.
+
+For more screen real estate, each HUD card (`objective`, `security`, `cash`, `minimap`) has a small `▾` toggle in its corner: collapsing a card turns it into a compact summary pill so key info stays visible. The top-strip **HIDE HUD** button (or `H`) hides the side stacks, minimap, feed, and desktop controls strip completely — the top strip, interact prompt, alerts, and touch controls remain so you can restore it with one tap or `H`. Panel and hide-HUD preferences are saved between sessions too.
 
 ### The contract loop
 
@@ -170,9 +186,9 @@ server/
   index.ts                CLI entrypoint (PORT, NODE_ENV=production)
 src/
   main.ts                 network, prediction, input, touch joystick, HUD, menus, labels
-  style.css               toon UI system, phone/landscape responsive rules, jail/dossier UI
+  style.css               toon UI system, collapsible HUD, phone/landscape responsive rules, jail/dossier UI
   game/
-    scene.ts              renderer, lights, per-area worlds, basement camera modes, low-power tier
+    scene.ts              renderer, lights, per-area worlds, four camera presets, basement mode, low-power tier
     world.ts              builders for ground floor + exterior grounds and both upper floors
     basement.ts           Holding Cell B-2 diorama: bars, hinged door, vent/duct, security nook
     characters.ts         procedural rigs (agent-specific looks) for agents, NPCs, security
@@ -197,7 +213,7 @@ npm run build          # strict TypeScript + Vite production build
 npm run test:e2e       # needs a prior build and Chromium; uses playwright-core
 ```
 
-`test:e2e` launches headless Chromium (`/usr/bin/chromium` by default; set `CHROMIUM_PATH` to override), loads the built client, verifies the WebGL menu and backstory picker, joins as a desktop agent and a mobile-touch agent in the same room, checks the third-person camera starts behind the agent and swings behind movement, verifies the mobile HUD doesn't overlap and true multi-touch lets a second finger toggle `SPRINT` mid-joystick without stopping movement, drives both players through the badge kiosk and ID turnstile, verifies movement sync in both directions, rides the elevator up to Floor 2 and back, walks out the front doors onto the plaza, checks the back service lane renders, opens the Dossier on both viewports, forces a catch on both to exercise lockup key grab + ignored/correct phone patterns, Big Tony's suspicion checks with `ACT NATURAL`, the desktop key escape and mobile phone escape, checks the mobile jail panel fits the viewport, and fails on any console/page error. Headless software WebGL is slow, so the script reacts on server state for timed jail prompts and allows generous DOM timeouts.
+`test:e2e` launches headless Chromium (`/usr/bin/chromium` by default; set `CHROMIUM_PATH` to override), loads the built client, verifies the WebGL menu, backstory picker and four camera options, joins as a desktop agent and a mobile-touch agent in the same room, checks the chase camera starts behind the agent and swings behind movement, cycles Close/High/Top-Down views on desktop and touch, collapses HUD cards and verifies hide-HUD mode leaves the top strip and controls usable, verifies the mobile HUD doesn't overlap and true multi-touch lets a second finger toggle `SPRINT` mid-joystick without stopping movement, drives both players through the badge kiosk and ID turnstile, verifies movement sync in both directions, rides the elevator up to Floor 2 and back, walks out the front doors onto the plaza, checks the back service lane renders, opens the Dossier on both viewports, forces a catch on both to exercise lockup key grab + ignored/correct phone patterns, Big Tony's suspicion checks with `ACT NATURAL`, the desktop key escape and mobile phone escape, checks the mobile jail panel fits the viewport, and fails on any console/page error. Headless software WebGL is slow, so the script reacts on server state for timed jail prompts and allows generous DOM timeouts.
 
 ## Known scope and next steps
 
