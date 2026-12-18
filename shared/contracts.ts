@@ -34,16 +34,34 @@ export type GuardState = 'patrol' | 'suspicious' | 'chase';
 export type ContractState = 'active' | 'exfil' | 'closed';
 export type JailState = 'none' | 'lockup' | 'cell';
 export type JailAction = 'duct' | 'key' | 'phone';
+export type PhoneDir = 'up' | 'down' | 'left' | 'right';
+export type PhoneHideStatus = 'none' | 'pending' | 'hidden' | 'seen';
+export type TonyMood = 'calm' | 'suspicious' | 'watching' | 'shakedown';
+export type TonyCheckKind = 'cell' | 'rattle' | 'key' | 'listen';
 
-/** Basement holding cell tuning (milliseconds). */
+/** Basement holding cell tuning (milliseconds / percentages). */
 export const JAIL = {
-  lockupMs: 3000,
-  keyWindowMs: 2600,
+  lockupMs: 6500,
+  keyWindowMs: 3200,
   ductMs: 4200,
   phoneMs: 3600,
   escapeGraceMs: 3200,
-  phoneStashMs: 1400,
   keyEscapeMs: 1200,
+  phonePatternLength: 3,
+  guardCheckWindowMs: 2400,
+  guardCheckCooldownMs: 1100,
+  guardCheckThreshold: 28,
+  guardCheckReduce: 24,
+  guardCheckFailAdd: 34,
+  guardShakedownMs: 2400,
+  keySuspicionStart: 22,
+} as const;
+
+/** Suspicion (0-100) Big Tony gains per second while an escape attempt is running. */
+export const TONY_ESCAPE_SUSPICION = {
+  duct: 9.5,
+  key: 14,
+  phone: 11,
 } as const;
 
 /** Range (world units) for picking up a clue and for ID kiosk/gate interactions. */

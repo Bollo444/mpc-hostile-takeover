@@ -12,124 +12,226 @@ import {
 } from '../shared/contracts';
 import { CLUE_SPOTS, pickClueSpots, zoneNameAtTile } from '../shared/clues';
 import {
+  AREA_IDS,
+  BACK_DOOR,
   ESCAPE_POINT,
   EXTRACT_CENTER,
+  FRONT_DOOR,
   GATE_POS,
   KIOSK_POS,
   LOBBY_GATE_X_MAX,
   LOBBY_GATE_X_MIN,
   LOBBY_GATE_Z,
-  MAP_H,
-  MAP_ROWS,
-  MAP_W,
   SPAWN_TILES,
   TILE,
+  TRAVEL_POINTS,
+  areaDef,
+  blocksVisionAt,
+  charAt,
   collidesCircle,
   findPath,
   inExtractionZone,
   isBlockingChar,
+  isExteriorCell,
   isWalkableTile,
   moveCircle,
   movePlayer,
   tileToWorld,
   traceLine,
+  travelPointNear,
+  type AreaId,
 } from '../shared/map';
 import { AGENT_DEFS, GUARD_DEFS, NPC_DEFS, agentDefById, sanitizeAgentId } from '../shared/roster';
 import { sanitizeName, sanitizeRoom } from '../shared/protocol';
 
-test('map has 32x22 rows and every walkable tile is reachable from the lobby spawn', () => {
-  assert.equal(MAP_ROWS.length, MAP_H);
-  for (const row of MAP_ROWS) assert.equal(row.length, MAP_W);
+test('all three areas have valid grids and every walkable tile is reachable from spawn', () => {
+  const counts: Record<AreaId, number> = { ground: 0, floor2: 0, floor3: 0 };
+  for (const area of AREA_IDS) {
+    const def = areaDef(area);
+    assert.equal(def.rows.length, def.rowsCount, `${area} row count`);
+    for (const row of def.rows) assert.equal(row.length, def.cols, `${area} row width`);
+    assert.equal(def.cols >= 40, true);
 
-  const start = tileToWorld(14, 17);
-  assert.equal(isWalkableTile(14, 17), true);
-  const queue: Array<[number, number]> = [[14, 17]];
-  const seen = new Set<string>(['14,17']);
-  while (queue.length) {
-    const [col, row] = queue.shift()!;
-    for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-      const nc = col + dc;
-      const nr = row + dr;
-      const key = `${nc},${nr}`;
-      if (!seen.has(key) && isWalkableTile(nc, nr)) {
-        seen.add(key);
-        queue.push([nc, nr]);
+    const [sc, sr] = area === 'ground' ? SPAWN_TILES[0]! : ([20, 22] as const);
+    assert.equal(isWalkableTile(sc, sr, area), true, `${area} start tile must be walkable`);
+    const queue: Array<[number, number]> = [[sc, sr]];
+    const seen = new Set<string>([`${sc},${sr}`]);
+    while (queue.length) {
+      const [col, row] = queue.shift()!;
+      for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        const nc = col + dc;
+        const nr = row + dr;
+        const key = `${nc},${nr}`;
+        if (!seen.has(key) && isWalkableTile(nc, nr, area)) {
+          seen.add(key);
+          queue.push([nc, nr]);
+        }
       }
     }
-  }
-  for (let row = 0; row < MAP_H; row++) {
-    for (let col = 0; col < MAP_W; col++) {
-      if (isWalkableTile(col, row)) {
-        assert.ok(seen.has(`${col},${row}`), `tile ${col},${row} should be reachable`);
+    let walkable = 0;
+    for (let row = 0; row < def.rowsCount; row++) {
+      for (let col = 0; col < def.cols; col++) {
+        if (!isWalkableTile(col, row, area)) continue;
+        walkable++;
+        assert.ok(seen.has(`${col},${row}`), `${area} tile ${col},${row} should be reachable`);
       }
     }
+    counts[area] = walkable;
+    assert.equal(def.rowsCount >= 26, true);
   }
-  assert.ok(seen.size > 380);
-  assert.ok(findPath(start.x, start.z, 15, 19));
-  assert.equal(collidesCircle(start.x, start.z, 0.45), false);
+  assert.ok(counts.ground > 2000, `ground floor should be much larger than before (${counts.ground})`);
+  assert.ok(counts.floor2 > 600 && counts.floor3 > 600, `upper floors should be substantial (${counts.floor2}, ${counts.floor3})`);
+
+  const start = tileToWorld(SPAWN_TILES[0]![0], SPAWN_TILES[0]![1]);
+  assert.ok(findPath(start.x, start.z, 13, 15, 'ground'));
+  assert.equal(collidesCircle(start.x, start.z, 0.45, 'ground'), false);
+  // The exterior loop connects the front plaza around the building to the rear service lane.
+  assert.ok(findPath(start.x, start.z, 33, 36, 'ground'), 'front plaza is reachable from the lobby spawn');
+  assert.ok(findPath(start.x, start.z, 20, 5, 'ground'), 'back lot is reachable by walking around the building');
 });
 
-test('extraction zone covers the lobby elevator tiles and rejects other rooms', () => {
+test('extraction zone covers the lobby elevator tiles, rejects other rooms, and only exists on the ground floor', () => {
   assert.equal(inExtractionZone(EXTRACT_CENTER.x, EXTRACT_CENTER.z), true);
-  for (const [col, row] of [[14, 19], [15, 20], [16, 19]] as const) {
-    const p = tileToWorld(col, row);
-    assert.equal(inExtractionZone(p.x, p.z), true, `extract tile ${col},${row}`);
-  }
-  const breakRoom = tileToWorld(3, 4);
+  assert.equal(inExtractionZone(EXTRACT_CENTER.x + 1.4, EXTRACT_CENTER.z, 'ground'), true);
+  assert.equal(inExtractionZone(EXTRACT_CENTER.x, EXTRACT_CENTER.z - 1.2, 'ground'), true);
+  const breakRoom = tileToWorld(13, 15);
   assert.equal(inExtractionZone(breakRoom.x, breakRoom.z), false);
-  // Extraction zone is materially smaller than the lobby so you must actually reach the portal.
-  const lobbyCorner = tileToWorld(11, 16);
+  const lobbyCorner = tileToWorld(25, 33);
   assert.equal(inExtractionZone(lobbyCorner.x, lobbyCorner.z), false);
+  assert.equal(inExtractionZone(EXTRACT_CENTER.x, EXTRACT_CENTER.z, 'floor2'), false);
+  assert.equal(inExtractionZone(EXTRACT_CENTER.x, EXTRACT_CENTER.z, 'floor3'), false);
 });
 
-test('every NPC and guard patrol leg is walkable and pathfindable', () => {
-  for (const def of [...NPC_DEFS, ...GUARD_DEFS]) {
+test('elevator travel points connect all three floors and land on safe floor', () => {
+  for (const area of AREA_IDS) {
+    const points = TRAVEL_POINTS.filter((tp) => tp.area === area);
+    assert.ok(points.length >= 2, `${area} needs elevator doors`);
+    for (const tp of points) {
+      assert.ok(AREA_IDS.includes(tp.destArea));
+      const col = Math.floor(tp.destX / TILE);
+      const row = Math.floor(tp.destZ / TILE);
+      assert.equal(isWalkableTile(col, row, tp.destArea), true, `${tp.id} lands on walkable tile`);
+      assert.equal(
+        collidesCircle(tp.destX, tp.destZ, DETECTION.playerRadius, tp.destArea),
+        false,
+        `${tp.id} landing fits the player circle`,
+      );
+      assert.equal(travelPointNear(tp.area, tp.x, tp.z)?.id, tp.id);
+    }
+  }
+  assert.equal(travelPointNear('ground', 51, 63)?.destArea, 'floor2');
+  assert.equal(travelPointNear('ground', 51, 67)?.destArea, 'floor3');
+  assert.equal(travelPointNear('floor2', 33, 45)?.destArea, 'ground');
+  assert.equal(travelPointNear('floor3', 47, 45)?.destArea, 'floor2');
+  assert.equal(travelPointNear('ground', 0, 0), null);
+  // Ground elevator bank is inside the entry lobby, so unbadged agents cannot sneak upstairs.
+  for (const tp of TRAVEL_POINTS.filter((t) => t.area === 'ground')) {
+    assert.ok(tp.z > LOBBY_GATE_Z);
+  }
+});
+
+test('the front entrance opens onto the grounds and the back staff door is solid', () => {
+  const doorCol = Math.floor(FRONT_DOOR.x / TILE);
+  const doorRow = Math.floor(FRONT_DOOR.z / TILE);
+  assert.equal(isBlockingChar(charAt(doorCol, doorRow, 'ground')), false, 'front door gap is walkable');
+  const frontLanding = tileToWorld(doorCol, Math.floor(FRONT_DOOR.outsideZ / TILE));
+  assert.equal(isWalkableTile(doorCol, Math.floor(FRONT_DOOR.outsideZ / TILE), 'ground'), true);
+  const start = tileToWorld(SPAWN_TILES[0]![0], SPAWN_TILES[0]![1]);
+  assert.ok(findPath(start.x, start.z, doorCol, Math.floor(FRONT_DOOR.outsideZ / TILE), 'ground'));
+  assert.ok(collidesCircle(frontLanding.x, frontLanding.z, DETECTION.playerRadius, 'ground') === false);
+
+  const backCol = Math.floor(BACK_DOOR.x / TILE);
+  const backRow = Math.floor(BACK_DOOR.z / TILE);
+  assert.equal(isBlockingChar(charAt(backCol, backRow, 'ground')), true, 'back staff door stays locked');
+
+  // Open grass/pavement behind the building, including the loading dock and garden.
+  for (const [col, row] of [[20, 5], [33, 8], [10, 3], [45, 6]] as const) {
+    assert.equal(isExteriorCell('ground', col, row), true, `tile ${col},${row} is outside the building`);
+    assert.equal(isWalkableTile(col, row, 'ground'), true, `tile ${col},${row} is walkable back lot`);
+  }
+  assert.equal(isExteriorCell('floor2', 5, 5), false);
+});
+
+test('every NPC and guard patrol leg is walkable in its own area and pathfindable', () => {
+  const npcAreas = new Set<string>();
+  for (const def of NPC_DEFS) {
+    npcAreas.add(def.area);
     assert.ok(def.route.length >= 2, `${def.id} needs a route`);
     for (let i = 0; i < def.route.length; i++) {
       const [col, row] = def.route[i]!;
-      assert.equal(isBlockingChar(MAP_ROWS[row]![col]!), false, `${def.id} waypoint ${i} (${col},${row}) must be floor`);
+      assert.equal(
+        isBlockingChar(charAt(col, row, def.area)),
+        false,
+        `${def.id} waypoint ${i} (${col},${row}) must be floor in ${def.area}`,
+      );
       const [nc, nr] = def.route[(i + 1) % def.route.length]!;
       const from = tileToWorld(col, row);
-      const path = findPath(from.x, from.z, nc, nr);
-      assert.ok(path !== null, `${def.id} has no path from (${col},${row}) to (${nc},${nr})`);
+      const path = findPath(from.x, from.z, nc, nr, def.area);
+      assert.ok(path !== null, `${def.id} has no path from (${col},${row}) to (${nc},${nr}) in ${def.area}`);
     }
   }
-  assert.ok(NPC_DEFS.length >= 10, 'enough targets for an 8-player room plus replays');
-  assert.ok(GUARD_DEFS.length >= 3);
+  for (const def of GUARD_DEFS) {
+    assert.ok(def.route.length >= 2, `${def.id} needs a route`);
+    for (let i = 0; i < def.route.length; i++) {
+      const [col, row] = def.route[i]!;
+      assert.equal(
+        isBlockingChar(charAt(col, row, def.area)),
+        false,
+        `${def.id} waypoint ${i} (${col},${row}) must be floor in ${def.area}`,
+      );
+      const [nc, nr] = def.route[(i + 1) % def.route.length]!;
+      const from = tileToWorld(col, row);
+      const path = findPath(from.x, from.z, nc, nr, def.area);
+      assert.ok(path !== null, `${def.id} has no path from (${col},${row}) to (${nc},${nr}) in ${def.area}`);
+    }
+  }
+  assert.ok(NPC_DEFS.length >= 18, 'a bigger office needs more coworkers');
+  assert.ok(GUARD_DEFS.length >= 6, 'more floors and grounds need more security');
+  for (const area of AREA_IDS) {
+    assert.ok(NPC_DEFS.some((n) => n.area === area), `NPCs on ${area}`);
+    assert.ok(GUARD_DEFS.some((g) => g.area === area), `guards on ${area}`);
+  }
+  assert.equal(npcAreas.size, 3);
 });
 
-test('traceLine: walls block vision, low cover does not, crouch-cover logic gets the right flags', () => {
-  // Low cover: bullpen desk at row 12, col 8, viewed from the aisle to the south.
-  const low = traceLine(17, 27, 17, 23);
+test('traceLine: walls and outdoor trees block vision, low cover does not, crouch-cover logic gets the right flags', () => {
+  // Low cover: boardroom table tiles at rows 25-26, col 35, viewed from the south aisle.
+  const low = traceLine(71, 55, 71, 49);
   assert.equal(low.hitWall, false);
   assert.equal(low.hitLow, true);
 
-  // Wall: row 9, col 8 sits between the same aisle and the corridor.
-  const wall = traceLine(17, 27, 17, 19);
+  // Full building wall at row 10 between the back lot and the north corridor.
+  const wall = traceLine(41, 16, 41, 24);
   assert.equal(wall.hitWall, true);
-  assert.ok(wall.distance > 6 && wall.distance <= 7.01, `wall distance ${wall.distance}`);
+  assert.ok(wall.distance > 3.5 && wall.distance <= 5.01, `wall distance ${wall.distance}`);
 
-  // Tall cabinet in records: col 2, rows 16-17.
-  const cabinet = traceLine(5, 37, 5, 33);
-  assert.equal(cabinet.hitWall, true);
-  assert.equal(cabinet.hitLow, false);
+  // Tall outdoor tree at col 9, row 1 blocks sight; it is tall cover, not low cover.
+  assert.equal(charAt(9, 1, 'ground'), 'p');
+  assert.equal(blocksVisionAt('ground', 9, 1), true);
+  const tree = traceLine(19, 8, 19, 2.5);
+  assert.equal(tree.hitWall, true);
+  assert.equal(tree.hitLow, false);
 
-  // Clear line down an open aisle.
-  const open = traceLine(13, 15, 29, 15);
+  // Interior potted plants are still low cover (they do not block standing vision).
+  assert.equal(charAt(12, 12, 'ground'), 'p');
+  assert.equal(blocksVisionAt('ground', 12, 12), false);
+
+  // Clear line down the north corridor.
+  const open = traceLine(30, 23, 40, 23);
   assert.equal(open.hitWall, false);
   assert.equal(open.hitLow, false);
 });
 
 test('moveCircle slides along walls and never tunnels into blocking tiles', () => {
-  const pos = { x: 3, z: 3 }; // centre of break room tile (1,1); wall at col 0 is x < 2
-  for (let i = 0; i < 30; i++) moveCircle(pos, -0.2, 0, 0.45);
-  assert.ok(pos.x >= 2.44 && pos.x <= 2.6, `stopped near wall, got x=${pos.x}`);
-  assert.equal(collidesCircle(pos.x, pos.z, 0.45), false);
+  const pos = { x: 27, z: 31 }; // inside break room, tile (13,15); west wall at col 11 ends at x=24
+  for (let i = 0; i < 30; i++) moveCircle(pos, -0.2, 0, 0.45, 'ground');
+  assert.ok(pos.x >= 24.4 && pos.x <= 24.65, `stopped near wall, got x=${pos.x}`);
+  assert.equal(collidesCircle(pos.x, pos.z, 0.45, 'ground'), false);
   // While pressed against the west wall, moving south still works (sliding along z).
   const beforeZ = pos.z;
-  moveCircle(pos, -0.3, 0.8, 0.45);
+  moveCircle(pos, -0.3, 0.8, 0.45, 'ground');
   assert.ok(pos.z > beforeZ + 0.4, 'should slide along the wall on the free axis');
-  assert.equal(collidesCircle(pos.x, pos.z, 0.45), false);
+  assert.equal(collidesCircle(pos.x, pos.z, 0.45, 'ground'), false);
 });
 
 test('contract payouts hit the expected tiers', () => {
@@ -149,51 +251,70 @@ test('contract payouts hit the expected tiers', () => {
 test('entry checkpoint: spawn tiles, kiosk and turnstile are reachable and the gate blocks unbadged agents', () => {
   assert.equal(SPAWN_TILES.length, 8);
   for (const [col, row] of SPAWN_TILES) {
-    assert.equal(isBlockingChar(MAP_ROWS[row]![col]!), false, `spawn tile ${col},${row} must be walkable`);
+    assert.equal(isBlockingChar(charAt(col, row, 'ground')), false, `spawn tile ${col},${row} must be walkable`);
     const p = tileToWorld(col, row);
     assert.ok(p.z > LOBBY_GATE_Z, 'agents spawn south of the ID turnstile');
-    assert.equal(collidesCircle(p.x, p.z, DETECTION.playerRadius), false, `spawn tile ${col},${row} must fit the player circle`);
+    assert.equal(collidesCircle(p.x, p.z, DETECTION.playerRadius, 'ground'), false, `spawn tile ${col},${row} must fit the player circle`);
   }
-  assert.equal(collidesCircle(KIOSK_POS.x, KIOSK_POS.z, 0.1), false, 'badge kiosk stands on open lobby floor');
-  assert.ok(Math.hypot(KIOSK_POS.x - tileToWorld(SPAWN_TILES[0]![0], SPAWN_TILES[0]![1]).x, KIOSK_POS.z - tileToWorld(SPAWN_TILES[0]![0], SPAWN_TILES[0]![1]).z) <= CHECKPOINT_RANGE, 'first spawn is within reach of the kiosk');
-  assert.ok(Math.hypot(GATE_POS.x - GATE_POS.x, GATE_POS.z - (LOBBY_GATE_Z + DETECTION.playerRadius)) <= CHECKPOINT_RANGE, 'gate reader is reachable from the turnstile');
-  assert.ok(GATE_POS.x > LOBBY_GATE_X_MIN && GATE_POS.x < LOBBY_GATE_X_MAX, 'gate reader sits in the turnstile lane');
-  assert.ok(Math.abs(ESCAPE_POINT.z - 35) < 0.01 && !collidesCircle(ESCAPE_POINT.x, ESCAPE_POINT.z, DETECTION.playerRadius), 'basement escape point is safe office floor');
-
+  assert.equal(collidesCircle(KIOSK_POS.x, KIOSK_POS.z, 0.1, 'ground'), false, 'badge kiosk stands on open lobby floor');
   const spawn = tileToWorld(SPAWN_TILES[0]![0], SPAWN_TILES[0]![1]);
+  assert.ok(Math.hypot(KIOSK_POS.x - spawn.x, KIOSK_POS.z - spawn.z) <= CHECKPOINT_RANGE, 'first spawn is within reach of the kiosk');
+  assert.ok(
+    Math.hypot(GATE_POS.x - GATE_POS.x, GATE_POS.z - (LOBBY_GATE_Z + DETECTION.playerRadius)) <= CHECKPOINT_RANGE,
+    'gate reader is reachable from the turnstile',
+  );
+  assert.ok(GATE_POS.x > LOBBY_GATE_X_MIN && GATE_POS.x < LOBBY_GATE_X_MAX, 'gate reader sits in the turnstile lane');
+  assert.equal(collidesCircle(ESCAPE_POINT.x, ESCAPE_POINT.z, DETECTION.playerRadius, 'ground'), false, 'basement escape point is safe office floor');
+
   const blocked = { ...spawn };
-  for (let i = 0; i < 30; i++) movePlayer(blocked, 0, -0.3, DETECTION.playerRadius, false);
+  for (let i = 0; i < 30; i++) movePlayer(blocked, 0, -0.3, DETECTION.playerRadius, false, 'ground');
   assert.ok(Math.abs(blocked.z - (LOBBY_GATE_Z + DETECTION.playerRadius)) < 0.02, `unbadged agent stops at the turnstile, z=${blocked.z}`);
   // Can still slide east/west along the barrier and return into the entry lobby.
   const bx = blocked.x;
-  for (let i = 0; i < 10; i++) movePlayer(blocked, 0.2, -0.2, DETECTION.playerRadius, false);
-  assert.ok(blocked.x > bx + 1.4, 'slides along the gate');
+  for (let i = 0; i < 10; i++) movePlayer(blocked, 0.2, -0.2, DETECTION.playerRadius, false, 'ground');
+  assert.ok(blocked.x > bx + 1.0, 'slides along the gate');
   assert.ok(blocked.z >= LOBBY_GATE_Z + DETECTION.playerRadius - 0.02);
-  movePlayer(blocked, 0, 0.8, DETECTION.playerRadius, false);
+  movePlayer(blocked, 0, 0.8, DETECTION.playerRadius, false, 'ground');
   assert.ok(blocked.z > LOBBY_GATE_Z + 0.7, 'free to move back into the lobby');
-  // With a scanned badge, the same northward path opens up.
-  const cleared = { ...spawn };
-  for (let i = 0; i < 30; i++) movePlayer(cleared, 0, -0.3, DETECTION.playerRadius, true);
+  // With a scanned badge, the same northward path opens through the turnstile lane into the office.
+  const cleared = { x: GATE_POS.x, z: LOBBY_GATE_Z + DETECTION.playerRadius };
+  for (let i = 0; i < 30; i++) movePlayer(cleared, 0, -0.3, DETECTION.playerRadius, true, 'ground');
   assert.ok(cleared.z < LOBBY_GATE_Z - 3, `badged agent walks through, z=${cleared.z}`);
 });
 
-test('every clue spot is on walkable floor and mystery contracts pick three distinct deterministic clues', () => {
-  assert.ok(CLUE_SPOTS.length >= 10);
+test('every clue spot is on walkable floor across floors and grounds, and mystery contracts pick three deterministic clues', () => {
+  assert.ok(CLUE_SPOTS.length >= 30);
+  const counts: Record<AreaId, number> = { ground: 0, floor2: 0, floor3: 0 };
+  let outdoorSpots = 0;
   for (const spot of CLUE_SPOTS) {
-    assert.equal(isBlockingChar(MAP_ROWS[spot.row]![spot.col]!), false, `${spot.id} clue tile must be walkable`);
-    assert.equal(collidesCircle(spot.x, spot.z, DETECTION.playerRadius), false, `${spot.id} clue must not sit inside furniture`);
+    assert.ok(AREA_IDS.includes(spot.area), `${spot.id} has a valid area`);
+    assert.equal(
+      isBlockingChar(charAt(spot.col, spot.row, spot.area)),
+      false,
+      `${spot.id} clue tile must be walkable in ${spot.area}`,
+    );
+    assert.equal(
+      collidesCircle(spot.x, spot.z, DETECTION.playerRadius, spot.area),
+      false,
+      `${spot.id} clue must not sit inside furniture`,
+    );
     const p = tileToWorld(spot.col, spot.row);
     assert.equal(spot.x, p.x);
     assert.equal(spot.z, p.z);
     assert.ok(CLUE_RANGE > DETECTION.playerRadius);
+    counts[spot.area]++;
+    if (isExteriorCell(spot.area, spot.col, spot.row)) outdoorSpots++;
   }
+  for (const area of AREA_IDS) assert.ok(counts[area] >= 5, `${area} should have clues (${counts[area]})`);
+  assert.ok(outdoorSpots >= 3, 'some clues should be hidden out in the grounds/back lot');
   const a = pickClueSpots('chad', 2);
   const b = pickClueSpots('chad', 2);
   assert.deepEqual(a.map((s) => s.id), b.map((s) => s.id), 'same target + contract number -> same clues');
   assert.equal(new Set(a.map((s) => s.id)).size, 3);
   const c = pickClueSpots('brenda', 3);
   assert.notDeepEqual(a.map((s) => s.id), c.map((s) => s.id));
-  assert.ok(zoneNameAtTile(4, 3).includes('Break'));
+  assert.ok(zoneNameAtTile('ground', 13, 15).includes('Break'));
+  assert.ok(zoneNameAtTile('floor2', 5, 4).includes('Legal'));
 });
 
 test('every playable agent and target has a backstory, and agents have unique ids', () => {

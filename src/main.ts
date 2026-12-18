@@ -8,14 +8,26 @@ import {
   formatMoney,
   type GuardState,
   type JailAction,
+  type PhoneDir,
+  type PhoneHideStatus,
 } from '../shared/contracts';
 import {
+  AREA_IDS,
+  BACK_DOOR,
+  EXTRACT_CENTER,
+  FRONT_DOOR,
   GATE_POS,
   KIOSK_POS,
+  LOBBY_GATE_X_MAX,
+  LOBBY_GATE_X_MIN,
   LOBBY_GATE_Z,
+  areaDef,
   inExtractionZone,
   movePlayer,
   tileToWorld,
+  travelPointNear,
+  travelPointsIn,
+  type AreaId,
 } from '../shared/map';
 import type {
   ActionKind,
@@ -87,6 +99,7 @@ const dossierBtn = $<HTMLButtonElement>('dossier-btn');
 const signNextBtn = $<HTMLButtonElement>('sign-next-btn');
 const roomCodeEl = $('room-code');
 const agentCountEl = $('agent-count');
+const areaNameEl = $('area-name');
 const copyInviteBtn = $<HTMLButtonElement>('copy-invite-btn');
 const spottedBanner = $('spotted-banner');
 const cashAmountEl = $('cash-amount');
@@ -105,7 +118,6 @@ const touchControls = $('touch-controls');
 const joystickZone = $('joystick-zone');
 const joystickBase = $('joystick-base');
 const joystickKnob = $('joystick-knob');
-const touchPhoneBtn = $<HTMLButtonElement>('touch-phone-btn');
 const touchCrouchBtn = $<HTMLButtonElement>('touch-crouch-btn');
 const touchSprintBtn = $<HTMLButtonElement>('touch-sprint-btn');
 const touchActionBtn = $<HTMLButtonElement>('touch-action-btn');
@@ -132,6 +144,23 @@ const jailEscapeFill = $('jail-escape-fill');
 const jailEscapeCount = $('jail-escape-count');
 const jailEscapeText = $('jail-escape-text');
 const jailBark = $('jail-bark');
+const jailPhoneHide = $('jail-phone-hide');
+const jailPhoneState = $('jail-phone-state');
+const jailPattern = $('jail-pattern');
+const jailPatternBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.jail-dir-btn'));
+const tonyMeter = $('tony-meter');
+const tonyMood = $('tony-mood');
+const tonyPct = $('tony-pct');
+const tonyFill = $('tony-fill');
+const tonySub = $('tony-sub');
+const jailCheck = $('jail-check');
+const jailCheckIcon = $('jail-check-icon');
+const jailCheckTitle = $('jail-check-title');
+const jailCheckText = $('jail-check-text');
+const jailCheckFill = $('jail-check-fill');
+const jailCoolBtn = $<HTMLButtonElement>('jail-cool-btn');
+const jailShakedown = $('jail-shakedown');
+const jailShakedownCount = $('jail-shakedown-count');
 
 const dossierOverlay = $('dossier-overlay');
 const dossierCloseBtn = $<HTMLButtonElement>('dossier-close-btn');
@@ -175,6 +204,7 @@ interface PlayerView {
   name: string;
   agentId: string;
   color: string;
+  area: AreaId;
   rig: CharacterRig;
   x: number;
   z: number;
@@ -193,6 +223,7 @@ interface PlayerView {
 
 interface NpcView {
   def: NpcDef;
+  area: AreaId;
   rig: CharacterRig;
   home: { x: number; z: number };
   x: number;
@@ -207,6 +238,7 @@ interface NpcView {
 
 interface GuardView {
   def: GuardDef;
+  area: AreaId;
   rig: CharacterRig;
   cone: VisionCone;
   home: { x: number; z: number };
@@ -228,6 +260,7 @@ interface ClueMarkerView {
   ring: THREE.Mesh;
   beam: THREE.Mesh;
   collected: boolean;
+  area: AreaId;
   x: number;
   z: number;
 }
@@ -255,9 +288,11 @@ let lastState: StateMessage | null = null;
 let privateState: PrivateState | null = null;
 let lastNoticeSeq = 0;
 let lastResultSeq = 0;
+let currentArea: AreaId = 'ground';
 let resultOpen = false;
 let dossierOpen = false;
 let basementActive = false;
+let basementFocus: { x: number; z: number; yaw: number } | null = null;
 let hadLobbyAccess = false;
 let clientTime = 0;
 let playerSeed = 0;
@@ -267,9 +302,27 @@ let toastTimer = 0;
 let selectedAgentId = 'mango';
 let lastBark: { text: string; guardId: string; until: number } | null = null;
 let lastEscapeAction: JailAction | null = null;
+let basementGuardYaw = 0;
 const keys = new Set<string>();
 
 const ZERO_INPUT: ClientInput = { dx: 0, dz: 0, crouch: false, sprint: false };
+
+/** Switch the 3D world + minimap to an area without teleporting the local agent. */
+function setCurrentArea(area: AreaId, resetFollow = true): void {
+  const changed = currentArea !== area;
+  currentArea = area;
+  view.setArea(area);
+  setText(areaNameEl, areaDef(area).name.toUpperCase());
+  if (changed && resetFollow) {
+    moveBasis.active = false;
+    keys.clear();
+    const s = myId ? playerViews.get(myId) : null;
+    view.resetFollow(s?.tyaw ?? Math.PI);
+  }
+}
+
+/** Movement is camera-relative, with the view yaw locked while a movement gesture is held. */
+const moveBasis = { active: false, yaw: Math.PI, keySig: '' };
 
 // ------------------------------------------------------------- touch state
 
@@ -279,15 +332,62 @@ let joyCenter = { x: 0, y: 0 };
 let touchCrouch = false;
 let touchSprint = false;
 
+function movementInputHeld(): boolean {
+  if (Math.hypot(joy.x, joy.y) > 0.08) return true;
+  return (
+    keys.has('KeyW') ||
+    keys.has('ArrowUp') ||
+    keys.has('KeyS') ||
+    keys.has('ArrowDown') ||
+    keys.has('KeyA') ||
+    keys.has('ArrowLeft') ||
+    keys.has('KeyD') ||
+    keys.has('ArrowRight')
+  );
+}
+
+/** Send a stop immediately on release so slow frames cannot leave the server applying stale movement input. */
+function flushStopInput(): void {
+  if (!joined || basementActive || resultOpen || dossierOpen) return;
+  if (movementInputHeld()) return;
+  moveBasis.active = false;
+  inputAcc = 0;
+  sendMessage({ type: 'input', input: ZERO_INPUT });
+}
+
 function resetJoystick(): void {
   joyPointer = null;
   joy.x = 0;
   joy.y = 0;
+  moveBasis.active = false;
   joystickKnob.style.transform = 'translate(0px, 0px)';
   joystickBase.classList.remove('active');
   joystickBase.style.left = '';
   joystickBase.style.top = '';
   joystickBase.style.bottom = '';
+  flushStopInput();
+}
+
+/** Immediate button activation on pointerdown, with a click fallback for keyboard activation. */
+function bindPress(btn: HTMLButtonElement, handler: () => void): void {
+  let lastPointerAt = -1e9;
+  btn.addEventListener('pointerdown', (e) => {
+    if (btn.disabled) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    lastPointerAt = performance.now();
+    handler();
+  });
+  btn.addEventListener('click', (e) => {
+    if (btn.disabled) return;
+    if (performance.now() - lastPointerAt < 800) {
+      e.preventDefault();
+      return;
+    }
+    lastPointerAt = -1e9;
+    handler();
+  });
 }
 
 function syncTouchToggles(): void {
@@ -313,7 +413,9 @@ function updateJoystickFromPointer(e: PointerEvent): void {
 
 joystickZone.addEventListener('pointerdown', (e) => {
   if (!joined || basementActive || resultOpen || dossierOpen) return;
+  if (joyPointer !== null) return; // keep the first finger steering; other fingers hit action buttons
   e.preventDefault();
+  e.stopPropagation();
   joyPointer = e.pointerId;
   try {
     joystickZone.setPointerCapture(e.pointerId);
@@ -391,7 +493,7 @@ const basementGuardRig = createGuardRig('tony', 3);
 basementGuardRig.root.visible = false;
 view.scene.add(basementGuardRig.root);
 
-function createClueMarker(x: number, z: number): ClueMarkerView {
+function createClueMarker(x: number, z: number, area: AreaId): ClueMarkerView {
   const group = new THREE.Group();
   group.position.set(x, 0, z);
   const mat = new THREE.MeshBasicMaterial({ color: '#ffcc33', toneMapped: false });
@@ -431,7 +533,7 @@ function createClueMarker(x: number, z: number): ClueMarkerView {
   group.add(crystal, beam, ring);
   group.visible = false;
   view.scene.add(group);
-  return { group, crystal, ring, beam, collected: false, x, z };
+  return { group, crystal, ring, beam, collected: false, area, x, z };
 }
 
 function clearClueMarkers(): void {
@@ -447,9 +549,10 @@ function syncClueMarkers(contract: PrivateState['contract'] | null): void {
       seen.add(c.id);
       let m = clueMarkers.get(c.id);
       if (!m) {
-        m = createClueMarker(c.x, c.z);
+        m = createClueMarker(c.x, c.z, c.area);
         clueMarkers.set(c.id, m);
       }
+      m.area = c.area;
       m.collected = c.collected;
     }
   }
@@ -471,6 +574,7 @@ function initAttractCast(): void {
     view.scene.add(rig.root);
     npcViews.set(def.id, {
       def,
+      area: def.area,
       rig,
       home,
       x: home.x,
@@ -495,6 +599,7 @@ function initAttractCast(): void {
     cone.update(home.x, home.z, homeYaw, 'patrol', 1);
     guardViews.set(def.id, {
       def,
+      area: def.area,
       rig,
       cone,
       home,
@@ -522,7 +627,7 @@ function resetAttractCast(): void {
     n.yaw = 0;
     n.tyaw = 0;
     n.moving = false;
-    n.rig.root.visible = true;
+    n.rig.root.visible = n.area === currentArea;
     n.rig.root.position.set(n.x, 0, n.z);
     n.rig.root.rotation.y = 0;
   }
@@ -537,8 +642,8 @@ function resetAttractCast(): void {
     g.moving = false;
     g.rig.root.position.set(g.x, 0, g.z);
     g.rig.root.rotation.y = g.yaw;
-    g.rig.root.visible = true;
-    g.cone.mesh.visible = true;
+    g.rig.root.visible = g.area === currentArea;
+    g.cone.mesh.visible = g.area === currentArea;
     g.cone.update(g.x, g.z, g.yaw, g.state, 1);
   }
   basementGuardRig.root.visible = false;
@@ -555,9 +660,10 @@ function sendMessage(message: ClientMessage): void {
   if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
 }
 
-function sendAction(kind: ActionKind): void {
+function sendAction(kind: ActionKind, direction?: PhoneDir): void {
   audio.unlock();
-  sendMessage({ type: 'action', kind });
+  if (direction) sendMessage({ type: 'action', kind, direction });
+  else sendMessage({ type: 'action', kind });
 }
 
 function ensurePlayerView(snap: PlayerSnapshot): PlayerView {
@@ -572,6 +678,7 @@ function ensurePlayerView(snap: PlayerSnapshot): PlayerView {
       name: snap.name,
       agentId: snap.agentId,
       color: snap.color,
+      area: snap.area,
       rig,
       x: snap.x,
       z: snap.z,
@@ -591,6 +698,7 @@ function ensurePlayerView(snap: PlayerSnapshot): PlayerView {
   }
   pv.name = snap.name;
   pv.color = snap.color;
+  pv.area = snap.area;
   pv.tx = snap.x;
   pv.tz = snap.z;
   pv.tyaw = snap.yaw;
@@ -621,13 +729,18 @@ function setBasementVisual(active: boolean): void {
     touchSprint = false;
     syncTouchToggles();
     closeDossier();
+    basementGuardYaw = view.basement.guardAnchor.yaw - 0.95;
+    moveBasis.active = false;
+    view.resetFollow(0);
   } else {
     view.basement.setDoorOpenness(0);
+    basementFocus = null;
     const s = myId ? playerViews.get(myId) : null;
     if (s) {
       s.rig.root.scale.setScalar(0.88);
       s.rig.root.visible = true;
     }
+    view.resetFollow(s ? s.tyaw : Math.PI);
   }
 }
 
@@ -664,18 +777,20 @@ function applyWelcome(msg: Extract<ServerMessage, { type: 'welcome' }>): void {
   playerViews.clear();
   clearClueMarkers();
   setBasementVisual(false);
+  setCurrentArea(msg.spawn.area, false);
 
   for (const snap of msg.players) {
     const pv = ensurePlayerView(snap);
     if (snap.id === msg.id) {
+      pv.area = msg.spawn.area;
       pv.x = msg.spawn.x;
       pv.z = msg.spawn.z;
-      pv.yaw = 0;
+      pv.yaw = Math.PI;
       pv.tx = msg.spawn.x;
       pv.tz = msg.spawn.z;
-      pv.tyaw = 0;
+      pv.tyaw = Math.PI;
       pv.rig.root.position.set(msg.spawn.x, 0, msg.spawn.z);
-      pv.rig.root.rotation.y = 0;
+      pv.rig.root.rotation.y = Math.PI;
       pv.rig.root.scale.setScalar(0.88);
     }
   }
@@ -685,9 +800,10 @@ function applyWelcome(msg: Extract<ServerMessage, { type: 'welcome' }>): void {
       name: msg.name,
       agentId: msg.agentId,
       color: msg.color,
+      area: msg.spawn.area,
       x: msg.spawn.x,
       z: msg.spawn.z,
-      yaw: 0,
+      yaw: Math.PI,
       crouch: false,
       sprint: false,
       moving: false,
@@ -719,6 +835,8 @@ function applyWelcome(msg: Extract<ServerMessage, { type: 'welcome' }>): void {
   hudEl.classList.remove('hidden');
   muteFab.classList.remove('hidden');
   view.setMenuMode(false);
+  view.resetFollow(Math.PI);
+  moveBasis.active = false;
   audio.startMusic();
   audio.play('join');
   clockInBtn.blur();
@@ -744,9 +862,21 @@ function applyState(msg: StateMessage): void {
   const me = myId ? playerViews.get(myId) : undefined;
   const you = msg.you;
   const jailedNow = you.jail.phase !== 'none';
+  const areaChanged = you.area !== currentArea;
+  if (areaChanged) {
+    setCurrentArea(you.area, false);
+    keys.clear();
+    resetJoystick();
+    if (me) {
+      me.x = me.tx;
+      me.z = me.tz;
+      me.yaw = me.tyaw;
+    }
+    view.resetFollow(me?.tyaw ?? Math.PI);
+  }
   if (me) {
     const err = Math.hypot(me.x - me.tx, me.z - me.tz);
-    if (err > 1.2 || jailedNow) {
+    if (err > 1.2 || jailedNow || areaChanged) {
       me.x = me.tx;
       me.z = me.tz;
       me.yaw = me.tyaw;
@@ -757,6 +887,7 @@ function applyState(msg: StateMessage): void {
     const n = npcViews.get(snap.id);
     if (!n) continue;
     const wasAlive = n.alive;
+    n.area = snap.area;
     n.alive = snap.alive;
     n.moving = snap.alive ? snap.moving : false;
     n.tx = snap.x;
@@ -772,6 +903,7 @@ function applyState(msg: StateMessage): void {
   for (const snap of msg.guards) {
     const g = guardViews.get(snap.id);
     if (!g) continue;
+    g.area = snap.area;
     g.tx = snap.x;
     g.tz = snap.z;
     g.tyaw = snap.yaw;
@@ -781,7 +913,7 @@ function applyState(msg: StateMessage): void {
   agentCountEl.textContent = String(msg.players.length);
   privateState = you;
   if (jailedNow !== basementActive) setBasementVisual(jailedNow);
-  if (you.lobbyAccess && !hadLobbyAccess) view.world.openGate(3.8);
+  if (you.lobbyAccess && !hadLobbyAccess && currentArea === 'ground') view.world.openGate(3.8);
   hadLobbyAccess = you.lobbyAccess;
   syncClueMarkers(you.contract);
 
@@ -791,11 +923,11 @@ function applyState(msg: StateMessage): void {
     showToast(notice, toastIconFor(notice), notice.length > 80 ? 5200 : 3800);
     if (/Contractor ID printed/i.test(notice)) audio.play('print');
     else if (/Badge accepted/i.test(notice)) audio.play('scan');
-    else if (/turnstile needs an ID|No clue within reach|Too far|No key\.|spent|swatted/i.test(notice)) audio.play('deny');
+    else if (/Wrong move|confiscat|Too slow|swatted|no key|spent|caught you|heard the racket|made you back off|shook down|staring right at you|tearing the cell apart|act natural first/i.test(notice)) audio.play('deny');
     else if (/Clue \d|Target identified/i.test(notice)) audio.play('clue');
-    else if (/stash cancelled/i.test(notice)) audio.play('deny');
-    else if (/Hiding burner|Burner phone stashed|burner is already/i.test(notice)) audio.play('stash');
+    else if (/Burner tucked|tucked away/i.test(notice)) audio.play('stash');
     else if (/Key lifted/i.test(notice)) audio.play('unlock');
+    else if (/play it cool/i.test(notice)) audio.play('click');
     else audio.play('notice');
   }
   if (you.result && you.result.seq > lastResultSeq) {
@@ -813,7 +945,7 @@ function handleEvent(ev: GameEvent): void {
       const def = npcDefById(ev.npcId);
       const name = def?.name ?? 'A coworker';
       const mine = ev.byId === myId;
-      view.fx.eliminate(ev.x, ev.z, mine);
+      if (ev.area === currentArea) view.fx.eliminate(ev.x, ev.z, mine);
       if (mine) {
         audio.play('eliminate');
         view.addShake(0.24);
@@ -836,7 +968,7 @@ function handleEvent(ev: GameEvent): void {
     }
     case 'catch': {
       const mine = ev.playerId === myId;
-      view.fx.caught(ev.x, ev.z);
+      if (ev.area === currentArea) view.fx.caught(ev.x, ev.z);
       if (mine) {
         audio.play('caught');
         view.addShake(0.46);
@@ -854,6 +986,7 @@ function handleEvent(ev: GameEvent): void {
       if (mine) {
         audio.play('escape');
         lastEscapeAction = null;
+        moveBasis.active = false;
         pushFeed('🪤', `You broke out through the <b>${methodName}</b>. Back to work.`, 'success');
       } else {
         audio.play('notice');
@@ -867,15 +1000,15 @@ function handleEvent(ev: GameEvent): void {
       lastBark = { text: ev.text, guardId: ev.guardId, until };
       const self = myId ? playerViews.get(myId) : null;
       const g = guardViews.get(ev.guardId);
-      if (basementActive || (self && g && Math.hypot(self.x - g.x, self.z - g.z) < 14)) audio.play('bark');
+      if (basementActive || (self && g && self.area === g.area && Math.hypot(self.x - g.x, self.z - g.z) < 14)) audio.play('bark');
       break;
     }
     case 'contract': {
       const mine = ev.playerId === myId;
       const pv = playerViews.get(ev.playerId);
-      const x = pv?.x ?? 31;
-      const z = pv?.z ?? 35;
-      view.fx.contract(x, z, formatMoney(ev.payout.total));
+      const x = pv?.x ?? EXTRACT_CENTER.x;
+      const z = pv?.z ?? EXTRACT_CENTER.z;
+      if (!pv || pv.area === currentArea) view.fx.contract(x, z, formatMoney(ev.payout.total));
       pushFeed('💰', `<b>${escapeHtml(ev.name)}</b> closed a <b>${formatMoney(ev.payout.total)}</b> contract on ${escapeHtml(ev.targetName)}.`, 'success');
       if (!mine) {
         audio.play('notice');
@@ -1025,6 +1158,7 @@ function leaveToMenu(reason: string): void {
   targetRing.visible = false;
   targetArrow.visible = false;
   feedEl.innerHTML = '';
+  setCurrentArea('ground', false);
   resetAttractCast();
   view.setMenuMode(true);
   audio.stopMusic();
@@ -1172,13 +1306,13 @@ function updateDossierContent(): void {
   }
   const targetDef = c.targetId ? npcDefById(c.targetId) : undefined;
   if (c.state === 'active' && c.mystery && !c.targetId) {
-    dossierTargetBody.innerHTML = `<div class="dossier-mystery"><b>Target unidentified (${c.cluesFound}/${c.cluesTotal} clues).</b><br />This is a cold-case contract. Follow the yellow <b>?</b> markers around the office and press <b>E</b> (or tap <b>ACT</b>) to read each clue. The target’s name unlocks after clue ${c.cluesTotal}.</div>`;
+    dossierTargetBody.innerHTML = `<div class="dossier-mystery"><b>Target unidentified (${c.cluesFound}/${c.cluesTotal} clues).</b><br />This is a cold-case contract. Follow the yellow <b>?</b> markers around the office, the upper floors, and the grounds, then press <b>E</b> (or tap <b>ACT</b>) to read each clue. The target’s name unlocks after clue ${c.cluesTotal}.</div>`;
     return;
   }
   if (targetDef) {
     const status =
       c.state === 'exfil'
-        ? '<div class="objective-status">Target is off the org chart. Reach the green elevator in the lobby and press <b>E</b> to cash out.</div>'
+        ? '<div class="objective-status">Target is off the org chart. Reach the green extraction elevator in the Ground Floor lobby and press <b>E</b> to cash out.</div>'
         : c.state === 'closed'
           ? '<div class="objective-status">Contract closed. Sign the next one from the objective card.</div>'
           : '';
@@ -1261,23 +1395,58 @@ function clearKeys(): void {
   keys.clear();
 }
 
+const DIRECTION_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight'] as const;
+const PHONE_KEY_DIRS: Record<string, PhoneDir> = {
+  ArrowUp: 'up',
+  KeyW: 'up',
+  ArrowDown: 'down',
+  KeyS: 'down',
+  ArrowLeft: 'left',
+  KeyA: 'left',
+  ArrowRight: 'right',
+  KeyD: 'right',
+};
+
 function readInput(): ClientInput {
-  let dx = 0;
-  let dz = 0;
-  if (keys.has('KeyW') || keys.has('ArrowUp')) dz -= 1;
-  if (keys.has('KeyS') || keys.has('ArrowDown')) dz += 1;
-  if (keys.has('KeyA') || keys.has('ArrowLeft')) dx -= 1;
-  if (keys.has('KeyD') || keys.has('ArrowRight')) dx += 1;
-  dx += joy.x;
-  dz += joy.y;
-  const len = Math.hypot(dx, dz);
-  if (len > 1) {
-    dx /= len;
-    dz /= len;
-  }
+  let rawDx = 0;
+  let rawDz = 0;
+  if (keys.has('KeyW') || keys.has('ArrowUp')) rawDz -= 1;
+  if (keys.has('KeyS') || keys.has('ArrowDown')) rawDz += 1;
+  if (keys.has('KeyA') || keys.has('ArrowLeft')) rawDx -= 1;
+  if (keys.has('KeyD') || keys.has('ArrowRight')) rawDx += 1;
+  rawDx += joy.x;
+  rawDz += joy.y;
+  const len = Math.hypot(rawDx, rawDz);
   const crouch = keys.has('ShiftLeft') || keys.has('ShiftRight') || touchCrouch;
   const sprint = (keys.has('Space') && !crouch) || (touchSprint && !crouch);
-  return { dx, dz, crouch, sprint };
+  if (len <= 0.08) {
+    moveBasis.active = false;
+    return { dx: 0, dz: 0, crouch, sprint };
+  }
+  if (len > 1) {
+    rawDx /= len;
+    rawDz /= len;
+  }
+  const keySig = DIRECTION_KEYS.filter((code) => keys.has(code)).join(',');
+  if (!moveBasis.active) {
+    moveBasis.active = true;
+    moveBasis.yaw = view.cameraYaw;
+    moveBasis.keySig = keySig;
+  } else if (keySig !== moveBasis.keySig) {
+    // A changed key combination re-bases onto the camera the player is currently looking through.
+    moveBasis.keySig = keySig;
+    moveBasis.yaw = view.cameraYaw;
+  }
+  const forward = -rawDz;
+  const right = rawDx;
+  const s = Math.sin(moveBasis.yaw);
+  const c = Math.cos(moveBasis.yaw);
+  return {
+    dx: s * forward - c * right,
+    dz: c * forward + s * right,
+    crouch,
+    sprint,
+  };
 }
 
 const MOVE_KEYS = new Set([
@@ -1315,10 +1484,27 @@ window.addEventListener('keydown', (event) => {
           audio.play('click');
           sendMessage({ type: 'action', kind: 'grab_key' });
         }
+        return;
+      }
+      const dir = PHONE_KEY_DIRS[code];
+      if (dir && jail.phoneHideStatus === 'pending') {
+        event.preventDefault();
+        audio.unlock();
+        audio.play('click');
+        sendAction('phone_step', dir);
       }
       return;
     }
     if (jail.phase === 'cell') {
+      if (jail.checkActive) {
+        if (code === 'Space' || code === 'Enter' || code === 'KeyE' || code === 'KeyF' || code === 'Digit1') {
+          event.preventDefault();
+          audio.unlock();
+          audio.play('click');
+          sendAction('act_natural');
+        }
+        return;
+      }
       if (jail.action) return;
       let kind: ActionKind | null = null;
       if (code === 'KeyE' || code === 'Digit1' || code === 'Space') kind = 'escape_duct';
@@ -1345,18 +1531,12 @@ window.addEventListener('keydown', (event) => {
     audio.unlock();
     audio.play('click');
     sendMessage({ type: 'action', kind: 'interact' });
-    return;
-  }
-  if (event.code === 'KeyQ' && !event.repeat) {
-    event.preventDefault();
-    audio.unlock();
-    audio.play('click');
-    sendMessage({ type: 'action', kind: 'stash_phone' });
   }
 });
 
 window.addEventListener('keyup', (event) => {
   keys.delete(event.code);
+  flushStopInput();
 });
 
 window.addEventListener('blur', () => {
@@ -1458,59 +1638,58 @@ dossierOverlay.addEventListener('click', (event) => {
   if (event.target === dossierOverlay) closeDossier();
 });
 
-// Phone chip
-phoneBtn.addEventListener('click', () => {
-  if (!joined || basementActive || resultOpen || dossierOpen) return;
-  audio.unlock();
-  audio.play('click');
-  sendAction('stash_phone');
-});
-
-// Jail buttons
-jailGrabBtn.addEventListener('click', () => {
+// Jail buttons — immediate pointerdown so multi-touch and timed reactions feel snappy.
+bindPress(jailGrabBtn, () => {
   audio.unlock();
   audio.play('click');
   sendAction('grab_key');
 });
-jailDuctBtn.addEventListener('click', () => {
+for (const btn of jailPatternBtns) {
+  bindPress(btn, () => {
+    const dir = btn.dataset.dir as PhoneDir | undefined;
+    if (!dir) return;
+    audio.unlock();
+    audio.play('click');
+    sendAction('phone_step', dir);
+  });
+}
+bindPress(jailCoolBtn, () => {
+  audio.unlock();
+  audio.play('click');
+  sendAction('act_natural');
+});
+bindPress(jailDuctBtn, () => {
   audio.unlock();
   audio.play('click');
   sendAction('escape_duct');
 });
-jailKeyBtn.addEventListener('click', () => {
+bindPress(jailKeyBtn, () => {
   audio.unlock();
   audio.play('click');
   sendAction('escape_key');
 });
-jailPhoneBtn.addEventListener('click', () => {
+bindPress(jailPhoneBtn, () => {
   audio.unlock();
   audio.play('click');
   sendAction('escape_phone');
 });
 
-// Touch buttons
-touchCrouchBtn.addEventListener('click', () => {
+// Touch buttons — pointerdown handlers keep the joystick pointer alive for true multi-touch.
+bindPress(touchCrouchBtn, () => {
   touchCrouch = !touchCrouch;
   if (touchCrouch) touchSprint = false;
   syncTouchToggles();
   audio.unlock();
   audio.play('click');
 });
-touchSprintBtn.addEventListener('click', () => {
+bindPress(touchSprintBtn, () => {
   touchSprint = !touchSprint;
   if (touchSprint) touchCrouch = false;
   syncTouchToggles();
   audio.unlock();
   audio.play('click');
 });
-touchPhoneBtn.addEventListener('click', () => {
-  if (touchPhoneBtn.disabled) return;
-  audio.unlock();
-  audio.play('click');
-  sendAction('stash_phone');
-});
-touchActionBtn.addEventListener('click', () => {
-  if (touchActionBtn.disabled) return;
+bindPress(touchActionBtn, () => {
   audio.unlock();
   audio.play('click');
   sendAction('interact');
@@ -1609,7 +1788,7 @@ function updateGame(dt: number): void {
         const speed = input.crouch ? DETECTION.playerCrouchSpeed : input.sprint ? DETECTION.playerSprintSpeed : DETECTION.playerWalkSpeed;
         const bx = self.x;
         const bz = self.z;
-        movePlayer(self, input.dx * speed * dt, input.dz * speed * dt, DETECTION.playerRadius, !!privateState?.lobbyAccess);
+        movePlayer(self, input.dx * speed * dt, input.dz * speed * dt, DETECTION.playerRadius, !!privateState?.lobbyAccess, currentArea);
         self.selfMoving = Math.hypot(self.x - bx, self.z - bz) > 0.004;
         self.yaw = Math.atan2(input.dx, input.dz);
       }
@@ -1633,11 +1812,13 @@ function updateGame(dt: number): void {
 
     if (basementActive) {
       const pose = view.basement.playerPose(jail?.action ?? null, jail?.actionProgress ?? 0);
+      basementFocus = { x: pose.x, z: pose.z, yaw: pose.yaw };
       self.rig.root.position.set(pose.x, 0, pose.z);
       self.rig.root.rotation.y = pose.yaw;
       self.rig.root.scale.setScalar(pose.scale);
       self.rig.update(dt, { moving: false, time: clientTime });
     } else {
+      basementFocus = null;
       self.rig.root.position.set(self.x, 0, self.z);
       self.rig.root.rotation.y = self.yaw;
       self.rig.root.scale.setScalar(0.88);
@@ -1662,20 +1843,37 @@ function updateGame(dt: number): void {
     }
     if (self) self.rig.root.visible = true;
     const ga = view.basement.guardAnchor;
+    const mood = jail?.guardMood ?? 'calm';
+    const playerPose = self?.rig.root.position;
+    const lookX = playerPose ? playerPose.x : ga.x + Math.sin(ga.yaw);
+    const lookZ = playerPose ? playerPose.z : ga.z + Math.cos(ga.yaw);
+    // Calm: turned toward his donuts. Suspicious/watching: turns and leans toward the cell.
+    const targetYaw =
+      mood === 'calm'
+        ? ga.yaw - 0.95
+        : mood === 'suspicious'
+          ? ga.yaw - 0.22
+          : Math.atan2(lookX - ga.x, lookZ - ga.z);
+    basementGuardYaw = lerpAngle(basementGuardYaw, targetYaw, 1 - Math.exp(-dt * 5.5));
+    const lean = mood === 'watching' ? 0.42 : mood === 'shakedown' ? 0.68 : mood === 'suspicious' ? 0.18 : 0;
+    const gx = ga.x + Math.sin(ga.yaw) * lean;
+    const gz = ga.z + Math.cos(ga.yaw) * lean;
+    const bounce = mood === 'watching' || mood === 'shakedown' ? Math.abs(Math.sin(clientTime * 8)) * 0.06 : 0;
     basementGuardRig.root.visible = true;
-    basementGuardRig.root.position.set(ga.x, 0, ga.z);
-    basementGuardRig.root.rotation.y = ga.yaw;
-    basementGuardRig.update(dt, { moving: false, time: clientTime });
+    basementGuardRig.root.position.set(gx, bounce, gz);
+    basementGuardRig.root.rotation.y = basementGuardYaw;
+    basementGuardRig.update(dt, { moving: false, sprint: mood === 'watching' || mood === 'shakedown', time: clientTime });
     const doorOpen = jail && (jail.action === 'key' || jail.action === 'phone') ? jail.actionProgress : 0;
     view.basement.setDoorOpenness(doorOpen);
   } else {
-    for (const n of npcViews.values()) n.rig.root.visible = n.alive;
+    for (const n of npcViews.values()) n.rig.root.visible = n.alive && n.area === currentArea;
     for (const g of guardViews.values()) {
-      g.rig.root.visible = true;
-      g.cone.mesh.visible = true;
+      const visible = g.area === currentArea;
+      g.rig.root.visible = visible;
+      g.cone.mesh.visible = visible;
     }
     for (const pv of playerViews.values()) {
-      pv.rig.root.visible = pv.id === myId ? true : !pv.jailed;
+      pv.rig.root.visible = pv.area === currentArea && (pv.id === myId || !pv.jailed);
     }
     basementGuardRig.root.visible = false;
   }
@@ -1688,7 +1886,7 @@ function updateGame(dt: number): void {
   }
 
   // world markers
-  const showSelf = joined && !!self && !view.menuMode && !basementActive;
+  const showSelf = joined && !!self && !view.menuMode && !basementActive && self.area === currentArea;
   selfRing.visible = showSelf;
   if (self && showSelf) {
     selfRing.position.set(self.x, 0.07, self.z);
@@ -1699,7 +1897,8 @@ function updateGame(dt: number): void {
 
   const activeTargetId = privateState?.contract.state === 'active' ? privateState.contract.targetId : null;
   const tv = activeTargetId ? npcViews.get(activeTargetId) : undefined;
-  const showTarget = joined && !!tv && tv.alive && privateState?.contract.state === 'active' && !basementActive;
+  const showTarget =
+    joined && !!tv && tv.alive && tv.area === currentArea && privateState?.contract.state === 'active' && !basementActive;
   targetRing.visible = showTarget;
   targetArrow.visible = showTarget;
   if (showTarget && tv) {
@@ -1715,7 +1914,7 @@ function updateGame(dt: number): void {
   const clueActive =
     joined && !basementActive && !view.menuMode && privateState?.contract.state === 'active';
   for (const m of clueMarkers.values()) {
-    m.group.visible = clueActive && !m.collected;
+    m.group.visible = clueActive && !m.collected && m.area === currentArea;
     if (!m.group.visible) continue;
     m.crystal.rotation.y += dt * 2.3;
     m.crystal.position.y = 1.35 + Math.sin(clientTime * 2.7 + m.x) * 0.09;
@@ -1730,7 +1929,25 @@ function updateGame(dt: number): void {
 function computeHint(me: PlayerView, you: PrivateState): HintResult | null {
   if (resultOpen || dossierOpen || view.menuMode) return null;
   const c = you.contract;
-  if (!you.lobbyAccess && c.state !== 'exfil') {
+  const area = you.area;
+  if (c.state === 'exfil' && area === 'ground' && inExtractionZone(me.x, me.z)) {
+    return { text: 'Extract & close the contract', cls: 'extract', touchSub: 'EXTRACT' };
+  }
+  const tp = travelPointNear(area, me.x, me.z);
+  if (tp) {
+    if (area === 'ground' && !you.lobbyAccess) {
+      return {
+        text: you.hasId ? 'Elevators locked — scan in at the turnstile' : 'Elevators locked — print a badge at the kiosk',
+        cls: '',
+        touchSub: 'LOCKED',
+      };
+    }
+    if (you.chased) {
+      return { text: 'No time for the elevator — lose security first!', cls: 'danger', touchSub: 'CHASED' };
+    }
+    return { text: `Elevator to ${areaDef(tp.destArea).shortName}`, cls: 'extract', touchSub: 'RIDE' };
+  }
+  if (area === 'ground' && !you.lobbyAccess && c.state !== 'exfil') {
     const dKiosk = Math.hypot(me.x - KIOSK_POS.x, me.z - KIOSK_POS.z);
     const dGate = Math.hypot(me.x - GATE_POS.x, me.z - GATE_POS.z);
     if (dKiosk <= CHECKPOINT_RANGE) {
@@ -1748,7 +1965,7 @@ function computeHint(me: PlayerView, you: PrivateState): HintResult | null {
     if (c.mystery && !c.targetId) {
       let nearest: { room: string; d: number } | null = null;
       for (const clue of c.clues) {
-        if (clue.collected) continue;
+        if (clue.collected || clue.area !== area) continue;
         const d = Math.hypot(clue.x - me.x, clue.z - me.z);
         if (d <= CLUE_RANGE && (!nearest || d < nearest.d)) nearest = { room: clue.room, d };
       }
@@ -1756,16 +1973,13 @@ function computeHint(me: PlayerView, you: PrivateState): HintResult | null {
       return null;
     }
     const targetDef = c.targetId ? npcDefById(c.targetId) : undefined;
-    if (targetDef) {
+    if (targetDef && targetDef.area === area) {
       const tv = npcViews.get(targetDef.id);
       if (tv && tv.alive && Math.hypot(me.x - tv.x, me.z - tv.z) <= 2.2) {
         return { text: `Eliminate ${targetDef.name}`, cls: 'danger', touchSub: 'HIT' };
       }
     }
     return null;
-  }
-  if (c.state === 'exfil' && inExtractionZone(me.x, me.z)) {
-    return { text: 'Extract & close the contract', cls: 'extract', touchSub: 'EXTRACT' };
   }
   return null;
 }
@@ -1781,7 +1995,7 @@ function updateLabels(): void {
     const self = myId ? playerViews.get(myId) : undefined;
     const c = privateState?.contract;
     for (const pv of playerViews.values()) {
-      if (pv.jailed) continue;
+      if (pv.jailed || pv.area !== currentArea) continue;
       const isSelf = pv.id === myId;
       const crouched = isSelf ? pv.animCrouch : pv.crouch;
       const nameHtml = isSelf ? '<b>YOU</b>' : escapeHtml(pv.name);
@@ -1797,7 +2011,7 @@ function updateLabels(): void {
 
     if (c && c.state === 'active') {
       for (const clue of c.clues) {
-        if (clue.collected) continue;
+        if (clue.collected || clue.area !== currentArea) continue;
         specs.push({
           key: `clue:${clue.id}`,
           html: `<span class="tag">CLUE</span>${escapeHtml(clue.label)}`,
@@ -1809,7 +2023,7 @@ function updateLabels(): void {
       }
     }
 
-    if (privateState && !privateState.lobbyAccess && c && c.state === 'active') {
+    if (currentArea === 'ground' && privateState && !privateState.lobbyAccess && c && c.state === 'active') {
       specs.push({
         key: 'poi:kiosk',
         html: privateState.hasId ? '🪪 BADGE KIOSK · ID PRINTED' : '🪪 BADGE KIOSK · PRINT ID',
@@ -1822,15 +2036,55 @@ function updateLabels(): void {
         key: 'poi:gate',
         html: privateState.hasId ? '🚧 TURNSTILE · SCAN ID' : '🚧 TURNSTILE · NEED ID',
         className: 'poi gate',
-        x: 32,
+        x: (LOBBY_GATE_X_MIN + LOBBY_GATE_X_MAX) / 2,
         y: 2.25,
         z: LOBBY_GATE_Z + 0.15,
       });
     }
 
+    if (self) {
+      for (const tp of travelPointsIn(currentArea)) {
+        const dist = Math.hypot(self.x - tp.x, self.z - tp.z);
+        specs.push({
+          key: `poi:elevator:${tp.id}`,
+          html: `🚪 ELEVATOR · ${tp.destLabel}`,
+          className: 'poi elevator',
+          x: tp.x,
+          y: 2.55,
+          z: tp.z,
+          hidden: dist > 18,
+          dim: true,
+        });
+      }
+      if (currentArea === 'ground') {
+        const frontDist = Math.hypot(self.x - FRONT_DOOR.x, self.z - FRONT_DOOR.outsideZ);
+        specs.push({
+          key: 'poi:front',
+          html: '🚪 FRONT EXIT · GROUNDS',
+          className: 'poi exit',
+          x: FRONT_DOOR.x,
+          y: 3.35,
+          z: FRONT_DOOR.outsideZ,
+          hidden: frontDist > 22,
+          dim: true,
+        });
+        const backDist = Math.hypot(self.x - BACK_DOOR.x, self.z - BACK_DOOR.z);
+        specs.push({
+          key: 'poi:back',
+          html: '🔒 STAFF DOOR · LOCKED',
+          className: 'poi exit',
+          x: BACK_DOOR.x,
+          y: 2.95,
+          z: BACK_DOOR.z - 0.7,
+          hidden: backDist > 18,
+          dim: true,
+        });
+      }
+    }
+
     const targetId = c && c.state === 'active' ? c.targetId : null;
     for (const n of npcViews.values()) {
-      if (!n.alive) continue;
+      if (!n.alive || n.area !== currentArea) continue;
       const isTarget = n.def.id === targetId;
       const dist = self ? Math.hypot(self.x - n.x, self.z - n.z) : 999;
       specs.push({
@@ -1845,6 +2099,7 @@ function updateLabels(): void {
       });
     }
     for (const g of guardViews.values()) {
+      if (g.area !== currentArea) continue;
       const label = g.state === 'chase' ? 'SECURITY · CHASING' : g.state === 'suspicious' ? 'SECURITY · LOOKING' : 'SECURITY';
       specs.push({
         key: `g:${g.def.id}`,
@@ -1866,9 +2121,59 @@ function updateLabels(): void {
         });
       }
     }
+  } else if (joined && basementActive) {
+    const mood = privateState?.jail.guardMood ?? 'calm';
+    const label =
+      mood === 'watching'
+        ? 'BIG TONY · WATCHING YOU'
+        : mood === 'shakedown'
+          ? 'BIG TONY · SHAKEDOWN'
+          : mood === 'suspicious'
+            ? 'BIG TONY · SUSPICIOUS'
+            : 'BIG TONY';
+    const gp = basementGuardRig.root.position;
+    specs.push({
+      key: 'tony',
+      html: label,
+      className: `guard ${mood === 'watching' || mood === 'shakedown' ? 'chase' : mood === 'suspicious' ? 'suspicious' : 'patrol'}`,
+      x: gp.x,
+      y: 2.76,
+      z: gp.z,
+    });
   }
 
   labels.update(view.camera, specs, w, h);
+}
+
+const PHONE_DIR_ICON: Record<PhoneDir, string> = { up: '↑', down: '↓', left: '←', right: '→' };
+
+function checkMeta(kind: PrivateState['jail']['checkKind']): { title: string; icon: string; text: string } {
+  switch (kind) {
+    case 'rattle':
+      return {
+        title: 'HE HEARD THE VENT RATTLE!',
+        icon: '👀',
+        text: 'Tap ACT NATURAL fast — or he makes you back away from the duct.',
+      };
+    case 'key':
+      return {
+        title: 'HE HEARD HIS KEY JINGLE!',
+        icon: '🗝️',
+        text: 'Tap ACT NATURAL fast — or he snatches the key back.',
+      };
+    case 'listen':
+      return {
+        title: 'HE HEARD YOU ON THE PHONE!',
+        icon: '📱',
+        text: 'Tap ACT NATURAL fast — or he confiscates the burner.',
+      };
+    default:
+      return {
+        title: 'BIG TONY IS LOOKING AT YOU!',
+        icon: '👀',
+        text: 'Tap ACT NATURAL before he catches on — or he stops your escape.',
+      };
+  }
 }
 
 function updateJailUi(jail: PrivateState['jail']): void {
@@ -1880,58 +2185,147 @@ function updateJailUi(jail: PrivateState['jail']): void {
   }
   const freshBark = lastBark && clientTime < lastBark.until ? lastBark.text : null;
   const escaping = jail.phase === 'cell' && jail.action !== null;
-  const defaultLine =
-    jail.phase === 'lockup'
-      ? 'Big Tony: “Keep walkin’, pal. Cell B-2 has your name on it.”'
-      : escaping
-        ? 'Big Tony: “Take your time. I’m right here.”'
-        : 'Big Tony: “Enjoy the basement. I’ll be at my desk.”';
+  const checkActive = jail.phase === 'cell' && jail.checkActive;
+  const shakedown = jail.phase === 'cell' && jail.shakedownMs > 0 && !checkActive;
+  const mood = jail.guardMood;
+  let defaultLine: string;
+  if (jail.phase === 'lockup') {
+    defaultLine = 'Big Tony: “Keep walkin’, pal. Cell B-2 has your name on it.”';
+  } else if (checkActive) {
+    defaultLine = 'Big Tony: “What are you doing in there?”';
+  } else if (shakedown) {
+    defaultLine = 'Big Tony: “I know something’s going on in there!”';
+  } else if (mood === 'suspicious') {
+    defaultLine = 'Big Tony: “You’re awfully quiet in there…”';
+  } else if (escaping) {
+    defaultLine = 'Big Tony: “Take your time. I’m right here.”';
+  } else {
+    defaultLine = 'Big Tony: “Enjoy the basement. I’ll be at my desk.”';
+  }
   setText(jailGuardLine, freshBark ? `Big Tony: “${freshBark}”` : defaultLine);
 
   jailLockup.classList.toggle('hidden', jail.phase !== 'lockup');
-  jailCell.classList.toggle('hidden', jail.phase !== 'cell' || escaping);
+  jailCell.classList.toggle('hidden', jail.phase !== 'cell' || escaping || checkActive || shakedown);
   jailEscaping.classList.toggle('hidden', !escaping);
+  tonyMeter.classList.toggle('hidden', jail.phase !== 'cell');
+  jailCheck.classList.toggle('hidden', !checkActive);
+  jailShakedown.classList.toggle('hidden', !shakedown);
+
+  if (jail.phase === 'cell') {
+    setText(tonyPct, `${jail.suspicion}%`);
+    tonyFill.style.width = `${Math.max(0, Math.min(100, jail.suspicion))}%`;
+    tonyMeter.classList.toggle('watching', mood === 'watching');
+    tonyMeter.classList.toggle('shakedown', mood === 'shakedown');
+    tonyMood.className = `tony-mood ${mood}`;
+    setText(
+      tonyMood,
+      mood === 'watching' ? 'WATCHING YOU!' : mood === 'shakedown' ? 'SHAKEDOWN!' : mood === 'suspicious' ? 'SIDE-EYE' : 'CALM',
+    );
+    const moodSub =
+      mood === 'watching'
+        ? 'He’s staring right at you — answer him fast!'
+        : mood === 'shakedown'
+          ? 'He’s tearing the cell apart. Sit tight until he backs off.'
+          : mood === 'suspicious'
+            ? 'He’s getting suspicious — keep it quiet and watch for a reaction prompt.'
+            : 'He’s half-watching the cell. Start an escape and act natural when he looks.';
+    setText(tonySub, moodSub);
+    if (checkActive) {
+      const meta = checkMeta(jail.checkKind);
+      setText(jailCheckTitle, meta.title);
+      setText(jailCheckText, meta.text);
+      setText(jailCheckIcon, meta.icon);
+      const pct = Math.max(0, Math.min(1, jail.checkMs / JAIL.guardCheckWindowMs)) * 100;
+      jailCheckFill.style.width = `${pct.toFixed(1)}%`;
+      jailCoolBtn.disabled = false;
+    }
+    if (shakedown) setText(jailShakedownCount, `${(jail.shakedownMs / 1000).toFixed(1)}s`);
+  }
 
   if (jail.phase === 'lockup') {
     setText(jailLockupCount, (jail.lockupMs / 1000).toFixed(1));
     const pct = Math.max(0, Math.min(1, jail.keyWindowMs / JAIL.keyWindowMs)) * 100;
     jailKeyFill.style.width = `${pct.toFixed(1)}%`;
     const grabbed = jail.hasKey;
+    const missed = jail.keyTried || (!jail.canGrabKey && jail.keyWindowMs <= 0);
     jailGrabBtn.disabled = !jail.canGrabKey;
     jailGrabBtn.classList.toggle('grabbed', grabbed);
-    setText(
-      jailGrabLabel,
-      grabbed ? 'KEY LIFTED ✓' : jail.keyTried ? 'KEY MISSED' : 'GRAB THE KEY',
-    );
+    setText(jailGrabLabel, grabbed ? 'KEY LIFTED ✓' : missed ? 'KEY MISSED' : 'GRAB THE KEY');
     setText(
       jailGrabStatus,
       grabbed
         ? 'Nice hands! Use it on the cell door once you’re locked in.'
         : jail.canGrabKey
           ? 'Now! Swipe the key clipped to Big Tony’s belt.'
-          : jail.keyTried
+          : missed
             ? 'Too slow — he swatted your hand away. Find another way out.'
             : 'Key is clipped to his belt…',
     );
+
+    const status = jail.phoneHideStatus;
+    jailPhoneHide.classList.toggle('is-hidden', status === 'hidden');
+    jailPhoneHide.classList.toggle('is-seen', status === 'seen');
+    setText(
+      jailPhoneState,
+      status === 'hidden' ? 'HIDDEN ✓' : status === 'seen' ? 'CONFISCATED' : status === 'none' ? 'NO BURNER' : 'ON YOU',
+    );
+    const sig = `${jail.phonePattern.join(',')}|${jail.phoneStep}|${status}`;
+    if (jailPattern.dataset.sig !== sig) {
+      jailPattern.dataset.sig = sig;
+      if (jail.phonePattern.length === 0) {
+        jailPattern.innerHTML =
+          status === 'none' ? '<span class="jail-pattern-empty">No burner left this trip.</span>' : '';
+      } else {
+        jailPattern.innerHTML = jail.phonePattern
+          .map((dir, i) => {
+            const cls =
+              status === 'seen' && i === jail.phoneStep
+                ? 'failed'
+                : i < jail.phoneStep
+                  ? 'done'
+                  : i === jail.phoneStep && status === 'pending'
+                    ? 'current'
+                    : '';
+            return `<span class="pattern-arrow ${cls}">${PHONE_DIR_ICON[dir]}</span>`;
+          })
+          .join('');
+      }
+    }
+    const padActive = status === 'pending';
+    for (const btn of jailPatternBtns) btn.disabled = !padActive;
   }
 
   if (jail.phase === 'cell' && !escaping) {
-    setText(
-      jailCellSub,
-      jail.hasKey
-        ? 'You’re holding Big Tony’s key. Unlock the door and get back to work.'
-        : jail.canUsePhone
-          ? 'Your burner is hidden on you — call for backup, or take the duct.'
-          : 'Every cell has a weak spot. The duct always works.',
-    );
-    jailDuctBtn.disabled = false;
+    let sub = 'Every cell has a weak spot. The duct always works — act natural when Big Tony looks.';
+    if (checkActive) sub = 'Big Tony is staring right at you — act natural first!';
+    else if (shakedown) sub = 'Big Tony is shaking down the cell — sit tight until he backs off.';
+    else if (jail.hasKey) sub = 'Your stolen key is ready — unlock fast and act natural if he hears it.';
+    else if (jail.canUsePhone) sub = 'Your burner is hidden on you — call for backup, or take the duct.';
+    else if (jail.phoneTaken) sub = 'He took your burner. The duct always works — just act natural when he looks.';
+    setText(jailCellSub, sub);
+    jailDuctBtn.disabled = checkActive || shakedown;
     jailKeyBtn.disabled = !jail.canUseKey;
     jailPhoneBtn.disabled = !jail.canUsePhone;
     setText(
       jailKeySub,
-      jail.canUseKey ? 'Stolen key ready · quick & quiet · 1.2s' : jail.keyTried ? 'No key — you missed the grab' : 'No key',
+      jail.canUseKey
+        ? 'Stolen key ready · risky · 1.2s'
+        : jail.hasKey
+          ? 'Stolen key ready'
+          : jail.keyTried
+            ? 'No key — missed the grab or lost it'
+            : 'No key',
     );
-    setText(jailPhoneSub, jail.canUsePhone ? 'Hidden burner ready · call your fixer · 3.6s' : 'No burner hidden before lockup');
+    setText(
+      jailPhoneSub,
+      jail.canUsePhone
+        ? 'Hidden burner ready · call your fixer · 3.6s'
+        : jail.phoneTaken
+          ? 'Confiscated by Big Tony'
+          : jail.phoneHideStatus === 'seen'
+            ? 'You failed to hide it'
+            : 'No burner hidden before lockup',
+    );
   }
 
   if (escaping && jail.action) {
@@ -1942,17 +2336,17 @@ function updateJailUi(jail: PrivateState['jail']): void {
     const info: Record<JailAction, { title: string; text: string; idleBark: string }> = {
       duct: {
         title: 'CRAWLING THROUGH THE DUCT…',
-        text: 'Keep quiet — Big Tony is sipping coffee.',
+        text: 'Keep quiet — Big Tony is listening for rattles.',
         idleBark: 'Big Tony: *sips coffee loudly* “Must be hearing things.”',
       },
       key: {
         title: 'UNLOCKING THE CELL DOOR…',
-        text: 'The stolen key fits. Almost out.',
+        text: 'Easy with that key — one jingle and he’s on you.',
         idleBark: 'Big Tony: “Huh? What was that rattle?”',
       },
       phone: {
         title: 'CALLING YOUR FIXER…',
-        text: '“Yeah boss, I’m in the basement. Come get me.”',
+        text: 'Keep your voice down — Big Tony is at his desk.',
         idleBark: 'Big Tony: “Who keeps calling this cell?”',
       },
     };
@@ -1961,7 +2355,7 @@ function updateJailUi(jail: PrivateState['jail']): void {
     setText(jailEscapeText, meta.text);
     jailEscapeFill.style.width = `${Math.round(jail.actionProgress * 100)}%`;
     setText(jailEscapeCount, `${(jail.actionMs / 1000).toFixed(1)}s`);
-    setText(jailBark, freshBark ? `Big Tony: “${freshBark}”` : meta.idleBark);
+    setText(jailBark, freshBark ? `Big Tony: “${freshBark}”` : checkActive ? 'Tap ACT NATURAL now — the escape is paused!' : meta.idleBark);
   }
 }
 
@@ -2008,12 +2402,13 @@ function updateHud(): void {
     badge = 'CLUES';
     name = 'Unknown Target';
     role = 'Identify from 3 clues';
-    status = `Find the <b>yellow clues</b> around the office (${c.cluesFound}/${c.cluesTotal}). Press <kbd>E</kbd> beside a marker to read it and narrow the target down.`;
+    status = `Find the <b>yellow clues</b> around the office, upper floors, and grounds (${c.cluesFound}/${c.cluesTotal}). Press <kbd>E</kbd> beside a marker to read it and narrow the target down.`;
   } else if (c.state === 'exfil') {
     cardClass = 'exfil';
     kicker = 'EXTRACT NOW';
     badge = 'EXIT';
-    status = 'Ride the green elevator in the lobby and press <kbd>E</kbd> to cash out.';
+    const extractWhere = currentArea === 'ground' ? 'the green extraction elevator in the lobby' : 'an elevator down to the Ground Floor lobby';
+    status = `Take ${extractWhere} and press <kbd>E</kbd> to cash out.`;
   } else if (c.state === 'closed') {
     cardClass = 'closed';
     kicker = 'OFF THE CLOCK';
@@ -2022,7 +2417,10 @@ function updateHud(): void {
     role = 'Next assignment waiting';
     status = 'Hit <b>Sign Next Contract</b> to get back on the floor.';
   } else if (targetDef) {
-    status = `Get close to <b>${escapeHtml(targetDef.name)}</b> and press <kbd>E</kbd> to eliminate. Crouch behind desks to stay hidden.`;
+    status =
+      targetDef.area !== currentArea
+        ? `Target is on <b>${areaDef(targetDef.area).shortName}</b>. Ride an elevator from the lobby, then get close and press <kbd>E</kbd> to eliminate.`
+        : `Get close to <b>${escapeHtml(targetDef.name)}</b> and press <kbd>E</kbd> to eliminate. Crouch behind desks to stay hidden.`;
   } else {
     status = 'Your target is unavailable. Finish up and sign another contract.';
   }
@@ -2033,7 +2431,7 @@ function updateHud(): void {
   setText(objectiveKicker, kicker);
   setText(targetBadge, badge);
   setText(targetNameEl, name);
-  setText(targetRoleEl, role);
+  setText(targetRoleEl, targetDef ? `${targetDef.role} · ${areaDef(targetDef.area).shortName}` : role);
   setHtml(objectiveStatus, status);
   signNextBtn.classList.toggle('hidden', c.state !== 'closed');
 
@@ -2062,35 +2460,31 @@ function updateHud(): void {
   setText(cashSubEl, cashSub);
 
   // ---- phone chip
-  const hiding = you.stashMs > 0;
-  const stashed = you.phoneStashed && !you.phoneUsed;
+  const stashed = you.phoneStashed && !you.phoneUsed && !you.phoneTaken;
   const spent = you.phoneUsed;
-  phoneChip.classList.toggle('hiding', hiding);
+  const taken = you.phoneTaken && !you.phoneUsed;
+  phoneChip.classList.remove('hiding');
   phoneChip.classList.toggle('stashed', stashed);
-  phoneChip.classList.toggle('used', spent && !hiding);
-  let pStatus = 'No burner hidden yet — tuck one away before security grabs you.';
-  let pBtn = 'HIDE PHONE <kbd>Q</kbd>';
-  let pDisabled = false;
-  if (hiding) {
-    pStatus = `Hiding burner phone… stand still (${(you.stashMs / 1000).toFixed(1)}s)`;
-    pBtn = 'HIDING…';
-    pDisabled = true;
-  } else if (stashed) {
-    pStatus = 'Burner hidden on you. If you get caught, use it in the cell to call for backup.';
-    pBtn = 'HIDDEN ✓';
-    pDisabled = true;
-  } else if (spent) {
+  phoneChip.classList.toggle('used', spent);
+  phoneChip.classList.toggle('taken', taken);
+  let pStatus = 'Burner ready. If security catches you, hide it with the pattern during lockup.';
+  let pBtn = 'ON YOU';
+  if (spent) {
     pStatus = 'Burner spent. You’ll get a fresh one on your next contract.';
     pBtn = 'SPENT';
-    pDisabled = true;
+  } else if (taken) {
+    pStatus = 'Big Tony confiscated this burner. The duct always works.';
+    pBtn = 'TAKEN';
+  } else if (stashed) {
+    pStatus = 'Burner hidden on you. Use it in the cell to call for backup.';
+    pBtn = 'HIDDEN ✓';
   } else if (c.state === 'closed') {
     pStatus = 'Sign a contract to get a fresh burner.';
     pBtn = 'NO CONTRACT';
-    pDisabled = true;
   }
   setText(phoneStatusEl, pStatus);
   setHtml(phoneBtn, pBtn);
-  phoneBtn.disabled = pDisabled;
+  phoneBtn.disabled = true;
 
   // ---- detection / life meter
   const chased = you.chased && !jailed;
@@ -2145,41 +2539,38 @@ function updateHud(): void {
   touchActionBtn.classList.toggle('inactive', !hint);
   setText(touchActionSub, hint ? hint.touchSub : jailed ? 'JAILED' : 'INTERACT');
 
-  // ---- touch controls visibility + phone button state
+  // ---- touch controls visibility (phone hiding now lives inside the lockup panel)
   const showTouch = isTouch && joined && !jailed && !resultOpen && !dossierOpen && !view.menuMode;
   if (!showTouch && joyPointer !== null) resetJoystick();
   touchControls.classList.toggle('hidden', !showTouch);
-  let tPhoneLabel = 'PHONE';
-  let tPhoneDisabled = true;
-  if (showTouch) {
-    if (you.stashMs > 0) tPhoneLabel = 'HIDING';
-    else if (stashed) tPhoneLabel = 'HIDDEN';
-    else if (spent) tPhoneLabel = 'SPENT';
-    else if (c.state !== 'closed') {
-      tPhoneLabel = 'PHONE';
-      tPhoneDisabled = false;
-    }
-  }
-  touchPhoneBtn.disabled = tPhoneDisabled;
-  setHtml(touchPhoneBtn, `📱<small>${tPhoneLabel}</small>`);
 
   // ---- dossier
   if (dossierOpen) updateDossierContent();
 
   // ---- minimap
   minimap.render({
-    players: [...playerViews.values()].map((pv) => ({
-      x: pv.x,
-      z: pv.z,
-      yaw: pv.yaw,
-      color: pv.color,
-      self: pv.id === myId,
-      jailed: pv.jailed,
-    })),
-    npcs: [...npcViews.values()].map((n) => ({ id: n.def.id, x: n.x, z: n.z, alive: n.alive })),
-    guards: [...guardViews.values()].map((g) => ({ x: g.x, z: g.z, yaw: g.yaw, state: g.state })),
+    area: currentArea,
+    players: [...playerViews.values()]
+      .filter((pv) => pv.area === currentArea)
+      .map((pv) => ({
+        x: pv.x,
+        z: pv.z,
+        yaw: pv.yaw,
+        color: pv.color,
+        self: pv.id === myId,
+        jailed: pv.jailed,
+      })),
+    npcs: [...npcViews.values()]
+      .filter((n) => n.area === currentArea)
+      .map((n) => ({ id: n.def.id, x: n.x, z: n.z, alive: n.alive })),
+    guards: [...guardViews.values()]
+      .filter((g) => g.area === currentArea)
+      .map((g) => ({ x: g.x, z: g.z, yaw: g.yaw, state: g.state })),
     targetId: c.state === 'active' ? c.targetId : null,
-    clues: c.state === 'active' ? c.clues.map((cl) => ({ x: cl.x, z: cl.z, collected: cl.collected })) : [],
+    clues:
+      c.state === 'active'
+        ? c.clues.filter((cl) => cl.area === currentArea).map((cl) => ({ x: cl.x, z: cl.z, collected: cl.collected }))
+        : [],
     time: clientTime,
   });
 }
@@ -2194,7 +2585,11 @@ function frame(now: number): void {
 
   updateGame(dt);
   const self = myId ? playerViews.get(myId) ?? null : null;
-  view.update(dt, joined && self && !basementActive ? { x: self.x, z: self.z } : null);
+  view.update(
+    dt,
+    joined && self ? { x: self.x, z: self.z, yaw: self.yaw } : null,
+    basementActive && self ? basementFocus : null,
+  );
   updateLabels();
   updateHud();
 
@@ -2214,11 +2609,13 @@ requestAnimationFrame(frame);
   agentId: privateState?.agentId ?? null,
   selectedAgentId,
   touch: isTouch,
+  area: currentArea,
+  areas: [...AREA_IDS],
   self: myId
     ? (() => {
         const s = playerViews.get(myId);
         return s
-          ? { x: +s.x.toFixed(2), z: +s.z.toFixed(2), name: s.name, color: s.color, jailed: s.jailed, agentId: s.agentId }
+          ? { x: +s.x.toFixed(2), z: +s.z.toFixed(2), area: s.area, name: s.name, color: s.color, jailed: s.jailed, agentId: s.agentId }
           : null;
       })()
     : null,
@@ -2226,6 +2623,7 @@ requestAnimationFrame(frame);
     id: p.id,
     name: p.name,
     agentId: p.agentId,
+    area: p.area,
     x: +p.x.toFixed(2),
     z: +p.z.toFixed(2),
     self: p.id === myId,
@@ -2239,12 +2637,25 @@ requestAnimationFrame(frame);
   lobbyAccess: privateState?.lobbyAccess ?? false,
   phoneStashed: privateState?.phoneStashed ?? false,
   phoneUsed: privateState?.phoneUsed ?? false,
-  stashMs: privateState?.stashMs ?? 0,
+  phoneTaken: privateState?.phoneTaken ?? false,
+  camYaw: +view.cameraYaw.toFixed(3),
+  camera: {
+    x: +view.camera.position.x.toFixed(2),
+    y: +view.camera.position.y.toFixed(2),
+    z: +view.camera.position.z.toFixed(2),
+  },
   jail: privateState?.jail ?? null,
   basement: basementActive,
   lastBark: lastBark?.text ?? null,
   npcsAlive: [...npcViews.values()].filter((n) => n.alive).length,
-  guards: [...guardViews.values()].map((g) => ({ id: g.def.id, state: g.state, x: +g.x.toFixed(1), z: +g.z.toFixed(1) })),
+  npcsAliveOnArea: [...npcViews.values()].filter((n) => n.alive && n.area === currentArea).length,
+  guards: [...guardViews.values()].map((g) => ({
+    id: g.def.id,
+    area: g.area,
+    state: g.state,
+    x: +g.x.toFixed(1),
+    z: +g.z.toFixed(1),
+  })),
   render: { calls: view.renderer.info.render.calls, triangles: view.renderer.info.render.triangles },
   menuHidden: menuEl.classList.contains('hidden'),
   resultOpen,

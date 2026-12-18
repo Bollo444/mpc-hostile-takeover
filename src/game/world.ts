@@ -1,17 +1,23 @@
 import * as THREE from 'three';
 import {
+  BACK_DOOR,
+  EXTRACT_CENTER,
+  FRONT_DOOR,
   GATE_POS,
   KIOSK_POS,
   LOBBY_GATE_X_MAX,
   LOBBY_GATE_X_MIN,
   LOBBY_GATE_Z,
-  MAP_H,
-  MAP_W,
   TILE,
-  WORLD_H,
-  WORLD_W,
+  TRAVEL_POINTS,
+  areaDef,
   charAt,
+  isExteriorCell,
   tileToWorld,
+  zoneAtTile,
+  type AreaDef,
+  type AreaId,
+  type ZoneId,
 } from '../../shared/map';
 import { flatMat, makeCanvasTexture, toonMat, outlineGroup } from './materials';
 
@@ -21,18 +27,46 @@ const LEDGE_H = 0.55;
 const BOX = new THREE.BoxGeometry(1, 1, 1);
 const TOP = 0.87; // standard table-top surface
 
-type Zone = 'break' | 'server' | 'exec' | 'corridor' | 'pit' | 'boardroom' | 'records' | 'lobby' | 'security';
+type Zone = ZoneId;
 
 const FLOOR_PALETTE: Record<Zone, [string, string]> = {
   break: ['#ffd0b8', '#ffc4a9'],
+  break3: ['#ffd8c4', '#ffcbb4'],
   server: ['#bdeee3', '#b0e8dc'],
+  rnd: ['#bfe9ff', '#b0def8'],
   exec: ['#e3d2ff', '#d7c2ff'],
+  exec3: ['#e8d9ff', '#dcc9ff'],
+  'north-corridor': ['#dcefe8', '#d0e8df'],
   corridor: ['#d8f1e5', '#ccebdd'],
+  hallway: ['#d9ecf4', '#cde3ee'],
   pit: ['#ffe2ad', '#ffd99b'],
+  bullpen: ['#ffe5b8', '#ffdca6'],
   boardroom: ['#c5e2ff', '#b8d9fc'],
+  skyboard: ['#cfe4ff', '#bfd9fb'],
+  compliance: ['#f4dccf', '#eccfbe'],
+  finance: ['#dbe2ff', '#ccd6fb'],
+  legal: ['#e9dcc6', '#ddcfb4'],
+  conference: ['#d5e9dc', '#c7e0d2'],
+  marketing: ['#ffd6e4', '#ffc8da'],
+  lounge: ['#e6e0ff', '#d8d0fb'],
+  studio: ['#d5eef7', '#c5e6f1'],
+  atrium: ['#d6f5df', '#c7ecd2'],
+  skylounge: ['#d9e7ff', '#cbdcff'],
+  foyer: ['#fbf0d9', '#f4e7cd'],
+  archive: ['#ecd9bc', '#e3cdaa'],
+  vault: ['#e5d6bd', '#d8c7ad'],
   records: ['#ecd9bc', '#e3cdaa'],
   lobby: ['#fbf0d9', '#f4e7cd'],
   security: ['#cfd7ea', '#c2cbe0'],
+  parking: ['#6f6887', '#655e7d'],
+  street: ['#5f5878', '#57506e'],
+  plaza: ['#eedcc8', '#e5d0b8'],
+  sidewalk: ['#d1c6d8', '#c6bacf'],
+  loading: ['#b9b2c9', '#aba3bd'],
+  garden: ['#9ada83', '#8ccf75'],
+  grounds: ['#9ada83', '#8ccf75'],
+  backalley: ['#a9a2b8', '#9c95ad'],
+  sidepath: ['#c8c2d6', '#bcb6cb'],
 };
 
 const CHAIR_COLORS = ['#ff6b7a', '#3dd6c6', '#ffcc33', '#a78bfa', '#fb923c', '#60a5fa'];
@@ -53,13 +87,6 @@ interface BoxOpts {
   mat?: THREE.Material;
   cast?: boolean;
   receive?: boolean;
-}
-
-function zoneAt(col: number, row: number): Zone {
-  if (row <= 5) return col <= 9 ? 'break' : col <= 19 ? 'server' : 'exec';
-  if (row <= 8) return 'corridor';
-  if (row <= 14) return col <= 17 ? 'pit' : 'boardroom';
-  return col <= 9 ? 'records' : col <= 19 ? 'lobby' : 'security';
 }
 
 function rng(seed: number): () => number {
@@ -181,51 +208,14 @@ function roundedRectGeo(w: number, h: number, r: number): THREE.ShapeGeometry {
   return geo;
 }
 
-function tableStyle(comp: Comp): 'boardroom' | 'exec' | 'break' | 'lobby' | 'security' | 'server' | 'generic' {
-  if (comp.minR >= 16) return comp.minC >= 20 ? 'security' : 'lobby';
-  if (comp.maxR <= 5) {
-    if (comp.maxC <= 9) return 'break';
-    if (comp.maxC <= 19) return 'server';
-    return 'exec';
-  }
-  if (comp.minR >= 10 && comp.maxR <= 12 && comp.minC >= 21) return 'boardroom';
+function tableStyle(zone: Zone): 'boardroom' | 'exec' | 'break' | 'lobby' | 'security' | 'server' | 'generic' {
+  if (zone === 'boardroom' || zone === 'skyboard') return 'boardroom';
+  if (zone === 'exec' || zone === 'exec3') return 'exec';
+  if (zone === 'break' || zone === 'break3') return 'break';
+  if (zone === 'lobby' || zone === 'foyer') return 'lobby';
+  if (zone === 'security') return 'security';
+  if (zone === 'server' || zone === 'rnd') return 'server';
   return 'generic';
-}
-
-function componentsOf(target: string): Comp[] {
-  const seen = new Set<string>();
-  const out: Comp[] = [];
-  for (let r = 0; r < MAP_H; r++) {
-    for (let c = 0; c < MAP_W; c++) {
-      if (charAt(c, r) !== target || seen.has(`${c},${r}`)) continue;
-      const cells: Array<[number, number]> = [];
-      const queue: Array<[number, number]> = [[c, r]];
-      seen.add(`${c},${r}`);
-      while (queue.length) {
-        const [cc, cr] = queue.shift()!;
-        cells.push([cc, cr]);
-        for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-          const nc = cc + dc;
-          const nr = cr + dr;
-          const k = `${nc},${nr}`;
-          if (charAt(nc, nr) === target && !seen.has(k)) {
-            seen.add(k);
-            queue.push([nc, nr]);
-          }
-        }
-      }
-      const cols = cells.map(([cc]) => cc);
-      const rows = cells.map(([, rr]) => rr);
-      out.push({
-        cells,
-        minC: Math.min(...cols),
-        maxC: Math.max(...cols),
-        minR: Math.min(...rows),
-        maxR: Math.max(...rows),
-      });
-    }
-  }
-  return out;
 }
 
 function makeChair(seat: string, frame = '#2a2238'): THREE.Group {
@@ -243,6 +233,13 @@ function makeChair(seat: string, frame = '#2a2238'): THREE.Group {
 
 export class OfficeWorld {
   readonly group = new THREE.Group();
+  readonly area: AreaId;
+  private readonly def: AreaDef;
+  private readonly cols: number;
+  private readonly rowsCount: number;
+  private readonly worldW: number;
+  private readonly worldH: number;
+  private readonly outdoors: boolean;
   private readonly blinkers: Array<{ mesh: THREE.Object3D; phase: number; speed: number }> = [];
   private readonly extractArcs: THREE.Object3D[] = [];
   private readonly rings: THREE.Mesh[] = [];
@@ -255,8 +252,15 @@ export class OfficeWorld {
   private gateOpenAmount = 0;
   private time = 0;
 
-  constructor() {
-    this.group.name = 'office-world';
+  constructor(area: AreaId = 'ground') {
+    this.area = area;
+    this.def = areaDef(area);
+    this.cols = this.def.cols;
+    this.rowsCount = this.def.rowsCount;
+    this.worldW = this.cols * TILE;
+    this.worldH = this.rowsCount * TILE;
+    this.outdoors = this.def.outdoor;
+    this.group.name = `office-world-${area}`;
     this.buildFloorAndWalls();
     this.buildRugs();
     this.buildDecals();
@@ -266,8 +270,63 @@ export class OfficeWorld {
     this.buildSofas();
     this.buildTallFurniture();
     this.buildPlants();
-    this.buildEntryCheckpoint();
-    this.buildExtraction();
+    if (this.outdoors) this.buildExteriorProps();
+    if (area === 'ground') {
+      this.buildEntryCheckpoint();
+      this.buildExtraction();
+    }
+    this.buildElevators();
+  }
+
+  private cell(col: number, row: number): string {
+    return charAt(col, row, this.area);
+  }
+
+  /** Exterior ground-floor tiles only (plaza, street, parking, back yard, perimeter). */
+  private isOutside(col: number, row: number): boolean {
+    return isExteriorCell(this.area, col, row);
+  }
+
+  private zone(col: number, row: number): Zone {
+    return zoneAtTile(this.area, col, row);
+  }
+
+  /** Flood-fill connected components of a map character. */
+  private componentsOf(target: string, outsideOnly = false): Comp[] {
+    const seen = new Set<string>();
+    const out: Comp[] = [];
+    for (let r = 0; r < this.rowsCount; r++) {
+      for (let c = 0; c < this.cols; c++) {
+        if (this.cell(c, r) !== target || seen.has(`${c},${r}`)) continue;
+        if (outsideOnly && !this.isOutside(c, r)) continue;
+        const cells: Array<[number, number]> = [];
+        const queue: Array<[number, number]> = [[c, r]];
+        seen.add(`${c},${r}`);
+        while (queue.length) {
+          const [cc, cr] = queue.shift()!;
+          cells.push([cc, cr]);
+          for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+            const nc = cc + dc;
+            const nr = cr + dr;
+            const k = `${nc},${nr}`;
+            if (this.cell(nc, nr) === target && !seen.has(k)) {
+              seen.add(k);
+              queue.push([nc, nr]);
+            }
+          }
+        }
+        const cols = cells.map(([cc]) => cc);
+        const rows = cells.map(([, rr]) => rr);
+        out.push({
+          cells,
+          minC: Math.min(...cols),
+          maxC: Math.max(...cols),
+          minR: Math.min(...rows),
+          maxR: Math.max(...rows),
+        });
+      }
+    }
+    return out;
   }
 
   /** Swing the ID turnstile arms open and turn the access lamps green for a few seconds. */
@@ -286,32 +345,36 @@ export class OfficeWorld {
       const on = Math.sin(this.time * b.speed + b.phase) > -0.15;
       b.mesh.scale.y = on ? 1 : 0.25;
     }
-    for (const arc of this.extractArcs) arc.rotation.y += dt * 0.7;
-    this.rings[0]!.rotation.z = Math.sin(this.time * 1.4) * 0.12;
-    const pulse = 0.5 + 0.5 * Math.sin(this.time * 2.6);
-    this.rings[1]!.scale.setScalar(1 + pulse * 0.045);
-    this.extractGem.position.y = 2.72 + Math.sin(this.time * 2.4) * 0.16;
-    this.extractGem.rotation.y += dt * 1.7;
-    this.extractGem.rotation.x = Math.sin(this.time * 0.9) * 0.25;
-    (this.extractGlow.material as THREE.MeshBasicMaterial).opacity = 0.1 + pulse * 0.07;
-    this.extractSprite.position.y = 3.88 + Math.sin(this.time * 1.7) * 0.08;
+    if (this.area === 'ground') {
+      for (const arc of this.extractArcs) arc.rotation.y += dt * 0.7;
+      this.rings[0]!.rotation.z = Math.sin(this.time * 1.4) * 0.12;
+      const pulse = 0.5 + 0.5 * Math.sin(this.time * 2.6);
+      this.rings[1]!.scale.setScalar(1 + pulse * 0.045);
+      this.extractGem.position.y = 2.72 + Math.sin(this.time * 2.4) * 0.16;
+      this.extractGem.rotation.y += dt * 1.7;
+      this.extractGem.rotation.x = Math.sin(this.time * 0.9) * 0.25;
+      (this.extractGlow.material as THREE.MeshBasicMaterial).opacity = 0.1 + pulse * 0.07;
+      this.extractSprite.position.y = 3.88 + Math.sin(this.time * 1.7) * 0.08;
+    }
   }
 
   // ------------------------------------------------------------ floor + walls
 
   private buildFloorAndWalls(): void {
-    const base = new THREE.Mesh(new THREE.BoxGeometry(WORLD_W + 13, 0.6, WORLD_H + 11), toonMat('#3a2f60'));
-    base.position.set(WORLD_W / 2, -0.42, WORLD_H / 2);
+    const baseColor = this.outdoors ? '#2d4a41' : '#3a2f60';
+    const trimColor = this.outdoors ? '#243b36' : '#2a2148';
+    const base = new THREE.Mesh(new THREE.BoxGeometry(this.worldW + 13, 0.6, this.worldH + 11), toonMat(baseColor));
+    base.position.set(this.worldW / 2, -0.42, this.worldH / 2);
     base.receiveShadow = true;
     this.group.add(base);
 
-    const trim = new THREE.Mesh(new THREE.BoxGeometry(WORLD_W + 22, 0.5, WORLD_H + 20), toonMat('#2a2148'));
-    trim.position.set(WORLD_W / 2, -0.82, WORLD_H / 2);
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(this.worldW + 22, 0.5, this.worldH + 20), toonMat(trimColor));
+    trim.position.set(this.worldW / 2, -0.82, this.worldH / 2);
     trim.receiveShadow = true;
     this.group.add(trim);
 
     // Floor tiles for every cell (including under walls, so nothing floats).
-    const total = MAP_W * MAP_H;
+    const total = this.cols * this.rowsCount;
     const floorGeo = new THREE.BoxGeometry(TILE, 0.16, TILE);
     const floorMat = toonMat('#ffffff');
     const floorMesh = new THREE.InstancedMesh(floorGeo, floorMat, total);
@@ -320,16 +383,19 @@ export class OfficeWorld {
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
     let idx = 0;
-    for (let r = 0; r < MAP_H; r++) {
-      for (let c = 0; c < MAP_W; c++) {
+    for (let r = 0; r < this.rowsCount; r++) {
+      for (let c = 0; c < this.cols; c++) {
         dummy.position.set((c + 0.5) * TILE, -0.08, (r + 0.5) * TILE);
         dummy.updateMatrix();
         floorMesh.setMatrixAt(idx, dummy.matrix);
-        const ch = charAt(c, r);
+        const ch = this.cell(c, r);
         if (ch === '#') {
-          color.set('#3d3261');
+          color.set(this.outdoors && this.isOutside(c, r) ? '#3a355a' : '#3d3261');
+        } else if (ch === '~') {
+          color.set((c + r) % 2 === 0 ? '#63c9ea' : '#55bde0');
         } else {
-          const pal = FLOOR_PALETTE[zoneAt(c, r)];
+          const zid = this.zone(c, r);
+          const pal = FLOOR_PALETTE[zid] ?? FLOOR_PALETTE.grounds;
           color.set((c + r) % 2 === 0 ? pal[0] : pal[1]);
         }
         floorMesh.setColorAt(idx, color);
@@ -341,9 +407,9 @@ export class OfficeWorld {
 
     // Walls: tall interiors, with the south edge cut away to a low ledge for a playable camera view.
     const wallCells: Array<[number, number]> = [];
-    for (let r = 0; r < MAP_H; r++) {
-      for (let c = 0; c < MAP_W; c++) {
-        if (charAt(c, r) === '#') wallCells.push([c, r]);
+    for (let r = 0; r < this.rowsCount; r++) {
+      for (let c = 0; c < this.cols; c++) {
+        if (this.cell(c, r) === '#') wallCells.push([c, r]);
       }
     }
     const bodyMesh = new THREE.InstancedMesh(BOX, toonMat('#ffffff'), wallCells.length);
@@ -354,7 +420,7 @@ export class OfficeWorld {
     capMesh.receiveShadow = true;
 
     wallCells.forEach(([c, r], i) => {
-      const southEdge = r === MAP_H - 1;
+      const southEdge = r === this.rowsCount - 1;
       const h = southEdge ? LEDGE_H : WALL_H;
       dummy.position.set((c + 0.5) * TILE, h / 2, (r + 0.5) * TILE);
       dummy.scale.set(TILE, h, TILE);
@@ -373,7 +439,7 @@ export class OfficeWorld {
     this.group.add(bodyMesh, capMesh);
 
     // A cream trim strip along the top of the cutaway ledge makes the diorama edge read clearly.
-    box(this.group, WORLD_W - 0.2, 0.12, 0.16, '#fff1d6', WORLD_W / 2, LEDGE_H + 0.08, WORLD_H - 0.06);
+    box(this.group, this.worldW - 0.2, 0.12, 0.16, '#fff1d6', this.worldW / 2, LEDGE_H + 0.08, this.worldH - 0.06);
   }
 
   // -------------------------------------------------------------------- rugs
@@ -396,25 +462,48 @@ export class OfficeWorld {
   }
 
   private buildRugs(): void {
-    // Long corridor runner
-    this.rug(32, 16, 56, 1.5, 0.7, '#ff8e72', 0.012);
-    this.rug(32, 16, 55, 0.75, 0.36, '#ffd6a5', 0.016);
-    // Boardroom
-    this.rug(50, 23.55, 15.5, 4.5, 0.9, '#2f8f9d', 0.012);
-    this.rug(50, 23.55, 14.8, 3.8, 0.7, '#59b9b0', 0.017);
-    // Executive suite
-    this.rug(50.5, 7.0, 9.8, 7.4, 1.2, '#f59bb8', 0.012);
-    this.rug(50.5, 7.0, 9.0, 6.6, 1.0, '#ffd0df', 0.017);
-    // Break room
-    this.rug(8.2, 5.2, 5.4, 3.6, 0.9, '#ff9e8a', 0.012);
-    this.rug(8.2, 5.2, 4.7, 2.9, 0.7, '#ffc2b0', 0.017);
-    // Lobby round rug (spawn area)
-    this.circleRug(31, 35.2, 3.05, '#35c2b5', 0.012);
-    this.circleRug(31, 35.2, 2.55, '#fff6e3', 0.018);
-    this.circleRug(31, 35.2, 1.95, '#ffcc4d', 0.024);
-    // Server room
-    this.rug(30, 7.0, 8.6, 6.6, 0.8, '#69c7b6', 0.012);
-    this.rug(30, 7.0, 8.0, 6.0, 0.6, '#a3eadc', 0.017);
+    if (this.area === 'ground') {
+      // Main corridor + north service corridor runners
+      this.rug(65, 42, 78, 1.5, 0.7, '#ff8e72', 0.012);
+      this.rug(65, 42, 77, 0.75, 0.36, '#ffd6a5', 0.016);
+      this.rug(65, 23, 72, 1.1, 0.5, '#59b9b0', 0.012);
+      // Boardroom
+      this.rug(71, 53, 15.5, 4.5, 0.9, '#2f8f9d', 0.012);
+      this.rug(71, 53, 14.8, 3.8, 0.7, '#59b9b0', 0.017);
+      // Executive suite
+      this.rug(87, 32.8, 17.5, 7.4, 1.2, '#f59bb8', 0.012);
+      this.rug(87, 32.8, 16.6, 6.6, 1.0, '#ffd0df', 0.017);
+      // Break room
+      this.rug(34, 33, 9.6, 6.2, 0.9, '#ff9e8a', 0.012);
+      this.rug(34, 33, 8.7, 5.3, 0.7, '#ffc2b0', 0.017);
+      // Lobby round rug (spawn / welcome area)
+      this.circleRug(65.5, 66, 3.15, '#35c2b5', 0.012);
+      this.circleRug(65.5, 66, 2.6, '#fff6e3', 0.018);
+      this.circleRug(65.5, 66, 2.0, '#ffcc4d', 0.024);
+      // Server room
+      this.rug(56, 33, 10.2, 6.2, 0.8, '#69c7b6', 0.012);
+      this.rug(56, 33, 9.2, 5.2, 0.6, '#a3eadc', 0.017);
+      // Front plaza welcome mat outside the lobby doors
+      this.rug(66, 76, 8.5, 2.2, 0.6, '#d96d5b', 0.012);
+    } else if (this.area === 'floor2') {
+      this.rug(40, 26, 72, 1.5, 0.7, '#ff8e72', 0.012);
+      this.rug(40, 26, 71, 0.75, 0.36, '#ffd6a5', 0.016);
+      this.rug(14, 34, 13.5, 3.4, 0.8, '#2f8f9d', 0.012);
+      this.rug(14, 34, 12.6, 2.6, 0.6, '#59b9b0', 0.017);
+      this.rug(66, 34, 14, 4, 0.8, '#ff9e8a', 0.012);
+      this.circleRug(40, 45, 2.9, '#35c2b5', 0.012);
+      this.circleRug(40, 45, 2.4, '#fff6e3', 0.018);
+      this.circleRug(40, 45, 1.8, '#ffcc4d', 0.024);
+    } else {
+      this.rug(40, 26, 72, 1.5, 0.7, '#60a5fa', 0.012);
+      this.rug(40, 26, 71, 0.75, 0.36, '#bfdbfe', 0.016);
+      this.rug(66, 12.6, 14.5, 4.4, 0.9, '#2f8f9d', 0.012);
+      this.rug(66, 12.6, 13.6, 3.6, 0.7, '#59b9b0', 0.017);
+      this.rug(66, 34, 14, 4.2, 0.9, '#7a5cff', 0.012);
+      this.circleRug(40, 45, 2.9, '#a855f7', 0.012);
+      this.circleRug(40, 45, 2.4, '#fff6e3', 0.018);
+      this.circleRug(40, 45, 1.8, '#ffcc4d', 0.024);
+    }
   }
 
   // ------------------------------------------------------------------ decals
@@ -438,14 +527,39 @@ export class OfficeWorld {
   }
 
   private buildDecals(): void {
-    this.floorDecal('BREAK ROOM', 9.4, 11.25, 3.9, '#7a3b2e', 0.42);
-    this.floorDecal('IT DEPT', 30.5, 11.25, 3.4, '#1e5f58', 0.42);
-    this.floorDecal('EXECUTIVE', 50.5, 11.25, 3.9, '#4a2d7a', 0.38);
-    this.floorDecal('THE PIT', 18, 27.05, 5.2, '#7a4220', 0.3);
-    this.floorDecal('BOARDROOM', 50, 27.05, 5.4, '#1e4b7a', 0.34);
-    this.floorDecal('RECORDS', 10, 37.0, 4.4, '#5a3a1e', 0.4);
-    this.floorDecal('SECURITY', 50.5, 41.0, 4.5, '#2a3357', 0.36);
-    this.floorDecal('SYNERGY', 31, 35.25, 3.6, '#3a2e5f', 0.62, 0.031);
+    if (this.area === 'ground') {
+      this.floorDecal('BREAK ROOM', 34, 28.5, 3.9, '#7a3b2e', 0.42);
+      this.floorDecal('IT DEPT', 56, 28.5, 3.3, '#1e5f58', 0.42);
+      this.floorDecal('EXECUTIVE', 87, 28.5, 3.9, '#4a2d7a', 0.38);
+      this.floorDecal('THE PIT', 41, 46.5, 4.8, '#7a4220', 0.3);
+      this.floorDecal('BOARDROOM', 71, 46.5, 5.2, '#1e4b7a', 0.34);
+      this.floorDecal('COMPLIANCE', 95, 46.5, 4.0, '#6b3b24', 0.34);
+      this.floorDecal('RECORDS', 35, 60.5, 4.2, '#5a3a1e', 0.4);
+      this.floorDecal('SECURITY', 97, 60.5, 4.2, '#2a3357', 0.36);
+      this.floorDecal('SYNERGY', 65, 61.9, 3.4, '#3a2e5f', 0.55, 0.031);
+      this.floorDecal('FRONT PLAZA', 66, 79.0, 5.2, '#6b4b38', 0.3);
+      this.floorDecal('LOADING DOCK', 67, 18.4, 4.0, '#47416b', 0.34);
+    } else if (this.area === 'floor2') {
+      this.floorDecal('LEGAL', 14, 4.6, 3.6, '#5a3a1e', 0.38);
+      this.floorDecal('FINANCE', 40, 4.6, 3.8, '#243b8a', 0.38);
+      this.floorDecal('COMPLIANCE', 66, 4.6, 4.0, '#6b3b24', 0.36);
+      this.floorDecal('CONFERENCE', 14, 30.5, 4.0, '#1e4b7a', 0.34);
+      this.floorDecal('BULLPEN', 40, 30.5, 3.8, '#7a4220', 0.3);
+      this.floorDecal('MARKETING', 66, 30.5, 3.8, '#8a2d5a', 0.34);
+      this.floorDecal('LOUNGE', 14, 40.5, 3.6, '#4a2d7a', 0.36);
+      this.floorDecal('ARCHIVE', 66, 40.5, 3.8, '#5a3a1e', 0.36);
+      this.floorDecal('FLOOR 2', 40, 41.0, 3.0, '#3a2e5f', 0.5, 0.031);
+    } else {
+      this.floorDecal('R&D LAB', 14, 4.6, 3.6, '#1e5f78', 0.4);
+      this.floorDecal('EXECUTIVE', 40, 4.6, 3.8, '#4a2d7a', 0.38);
+      this.floorDecal('SKY BOARDROOM', 66, 4.6, 4.2, '#1e4b7a', 0.34);
+      this.floorDecal('STUDIO', 14, 30.5, 3.6, '#1e5f78', 0.36);
+      this.floorDecal('ATRIUM', 40, 30.5, 3.8, '#1f6b46', 0.32);
+      this.floorDecal('SKY LOUNGE', 66, 30.5, 4.0, '#4a2d7a', 0.36);
+      this.floorDecal('VAULT', 14, 40.5, 3.6, '#5a3a1e', 0.36);
+      this.floorDecal('BREAK ROOM', 66, 40.5, 3.8, '#7a3b2e', 0.38);
+      this.floorDecal('FLOOR 3', 40, 41.0, 3.0, '#3a2e5f', 0.5, 0.031);
+    }
   }
 
   // ----------------------------------------------------------------- posters
@@ -512,11 +626,23 @@ export class OfficeWorld {
   }
 
   private buildPosters(): void {
-    // South-facing wall faces: row 6 (z=14), row 9 (z=20), row 15 (z=32).
-    this.poster('SYNERGY', 'TOGETHER WE SYNERGIZE', '#ffcc33', '#241c3a', '#ff8e72', 17, 1.48, 14.02, 1.5, 1.75);
-    this.poster('HUSTLE', 'GRIND. HUSTLE. REPEAT.', '#ff5d73', '#fff6e3', '#ffcc33', 17, 1.48, 20.02, 1.5, 1.75);
-    this.poster('FOCUS', 'DISTRACTIONS ARE A CHOICE', '#3dd6c6', '#241c3a', '#fff1d6', 17, 1.48, 32.02, 1.5, 1.75);
-    this.poster('LOYALTY', "WE'RE WATCHING", '#7a5cff', '#ffcc33', '#ff8e72', 45, 1.48, 32.02, 1.5, 1.75);
+    if (this.area === 'ground') {
+      // South-facing faces of the wall at row 19, looking onto the main corridor.
+      this.poster('SYNERGY', 'TOGETHER WE SYNERGIZE', '#ffcc33', '#241c3a', '#ff8e72', 28, 1.48, 40.04, 1.5, 1.75);
+      this.poster('HUSTLE', 'GRIND. HUSTLE. REPEAT.', '#ff5d73', '#fff6e3', '#ffcc33', 40, 1.48, 40.04, 1.5, 1.75);
+      this.poster('FOCUS', 'DISTRACTIONS ARE A CHOICE', '#3dd6c6', '#241c3a', '#fff1d6', 72, 1.48, 40.04, 1.5, 1.75);
+      this.poster('LOYALTY', "WE'RE WATCHING", '#7a5cff', '#ffcc33', '#ff8e72', 96, 1.48, 40.04, 1.5, 1.75);
+    } else if (this.area === 'floor2') {
+      this.poster('LEGAL', 'READ THE FINE PRINT', '#ffcc33', '#241c3a', '#3dd6c6', 10, 1.48, 24.04, 1.5, 1.75);
+      this.poster('FINANCE', 'NUMBERS NEVER LIE', '#3dd6c6', '#241c3a', '#fff1d6', 30, 1.48, 24.04, 1.5, 1.75);
+      this.poster('COMPLY', 'OR AT LEAST LOOK LIKE IT', '#ff5d73', '#fff6e3', '#ffcc33', 53, 1.48, 24.04, 1.5, 1.75);
+      this.poster('TEAM', 'SYNERGY STARTS UPSTAIRS', '#7a5cff', '#ffcc33', '#ff8e72', 72, 1.48, 24.04, 1.5, 1.75);
+    } else {
+      this.poster('INNOVATE', 'BREAK THINGS. THEN FILE IT.', '#3dd6c6', '#241c3a', '#fff1d6', 10, 1.48, 24.04, 1.5, 1.75);
+      this.poster('VISION', 'THE CORNER OFFICE AWAITS', '#ffcc33', '#241c3a', '#ff8e72', 30, 1.48, 24.04, 1.5, 1.75);
+      this.poster('SKY', 'ABOVE THE PAPERWORK', '#7a5cff', '#ffcc33', '#3dd6c6', 53, 1.48, 24.04, 1.5, 1.75);
+      this.poster('R&D', 'DISRUPT YOUR COWORKERS', '#ff5d73', '#fff6e3', '#ffcc33', 72, 1.48, 24.04, 1.5, 1.75);
+    }
   }
 
   // ------------------------------------------------------------------ tables
@@ -645,13 +771,13 @@ export class OfficeWorld {
   }
 
   private buildTables(): void {
-    const comps = componentsOf('t');
+    const comps = this.componentsOf('t').filter((c) => !(this.outdoors && this.isOutside(c.minC, c.minR)));
     comps.forEach((comp, ci) => {
       const cx = ((comp.minC + comp.maxC + 1) * TILE) / 2;
       const cz = ((comp.minR + comp.maxR + 1) * TILE) / 2;
       const w = (comp.maxC - comp.minC + 1) * TILE;
       const d = (comp.maxR - comp.minR + 1) * TILE;
-      const style = tableStyle(comp);
+      const style = tableStyle(this.zone(comp.minC, comp.minR));
       const colors: Record<string, { top: string; apron: string; leg: string }> = {
         boardroom: { top: '#c98a5a', apron: '#9b5f3a', leg: '#5a3a2a' },
         exec: { top: '#8c5a3c', apron: '#6d422b', leg: '#3d2a21' },
@@ -714,7 +840,7 @@ export class OfficeWorld {
           south.position.set(x, 0, cz + d / 2 + 0.52);
           south.rotation.y = Math.PI;
           g.add(south);
-          const cellNorth = charAt(comp.minC, comp.minR - 1);
+          const cellNorth = this.cell(comp.minC, comp.minR - 1);
           if (cellNorth === '.' || cellNorth === 'X') {
             const north = makeChair(CHAIR_COLORS[(i + 3) % CHAIR_COLORS.length]!);
             north.position.set(x, 0, cz - d / 2 - 0.52);
@@ -729,18 +855,19 @@ export class OfficeWorld {
 
   private buildDesks(): void {
     let seed = 0;
-    for (let r = 0; r < MAP_H; r++) {
-      for (let c = 0; c < MAP_W; c++) {
-        if (charAt(c, r) !== 'd') continue;
+    for (let r = 0; r < this.rowsCount; r++) {
+      for (let c = 0; c < this.cols; c++) {
+        if (this.cell(c, r) !== 'd') continue;
+        if (this.outdoors && this.isOutside(c, r)) continue;
         seed++;
         const rand = rng(seed * 97 + 11);
         const p = tileToWorld(c, r);
         const southOk = (() => {
-          const ch = charAt(c, r + 1);
+          const ch = this.cell(c, r + 1);
           return ch === '.' || ch === 'X';
         })();
         const northOk = (() => {
-          const ch = charAt(c, r - 1);
+          const ch = this.cell(c, r - 1);
           return ch === '.' || ch === 'X';
         })();
         const flip = !southOk && northOk;
@@ -802,9 +929,9 @@ export class OfficeWorld {
       { base: '#8b6cf6', cushion: '#a993ff', accent: '#ffd166', back: '#7355dd' },
       { base: '#4f9fe8', cushion: '#82bdf4', accent: '#ffcc4d', back: '#3a82c7' },
     ];
-    componentsOf('s').forEach((comp, ci) => {
-      const zone = zoneAt(comp.minC, comp.minR);
-      const pal = zone === 'exec' ? palettes[1]! : zone === 'security' ? palettes[2]! : palettes[0]!;
+    this.componentsOf('s').filter((c) => !(this.outdoors && this.isOutside(c.minC, c.minR))).forEach((comp, ci) => {
+      const zone = this.zone(comp.minC, comp.minR);
+      const pal = zone === 'exec' || zone === 'exec3' || zone === 'lounge' || zone === 'skylounge' ? palettes[1]! : zone === 'security' ? palettes[2]! : palettes[0]!;
       const cx = ((comp.minC + comp.maxC + 1) * TILE) / 2;
       const cz = ((comp.minR + comp.maxR + 1) * TILE) / 2;
       const w = (comp.maxC - comp.minC + 1) * TILE;
@@ -836,19 +963,19 @@ export class OfficeWorld {
   // ---------------------------------------------------------------- tall stuff
 
   private buildTallFurniture(): void {
-    const comps = componentsOf('c');
+    const comps = this.componentsOf('c').filter((c) => !(this.outdoors && this.isOutside(c.minC, c.minR)));
     comps.forEach((comp, ci) => {
       const cx = ((comp.minC + comp.maxC + 1) * TILE) / 2;
       const cz = ((comp.minR + comp.maxR + 1) * TILE) / 2;
       const w = (comp.maxC - comp.minC + 1) * TILE;
       const d = (comp.maxR - comp.minR + 1) * TILE;
-      const zone = zoneAt(comp.minC, comp.minR);
+      const zone = this.zone(comp.minC, comp.minR);
       const g = new THREE.Group();
       this.group.add(g);
       const rand = rng(ci * 31 + 7);
       const frontZ = cz + d / 2;
 
-      if (zone === 'server') {
+      if (zone === 'server' || zone === 'rnd') {
         // server rack
         box(g, w - 0.12, 2.12, d - 0.12, '#27345e', cx, 1.06, cz);
         box(g, w - 0.02, 0.1, d - 0.02, '#3d4f88', cx, 2.15, cz);
@@ -872,7 +999,7 @@ export class OfficeWorld {
         glowBox(g, w - 0.5, 0.055, 0.03, '#42d17a', cx, 2.0, frontZ + 0.035);
         // cable tubes on the side
         cylinder(g, 0.05, 0.05, 1.5, '#14172c', cx - w / 2 - 0.02, 0.9, frontZ - 0.2, 6);
-      } else if (zone === 'exec') {
+      } else if (zone === 'exec' || zone === 'exec3') {
         // executive bookcase
         box(g, w - 0.14, 2.05, d - 0.16, '#7b4b2a', cx, 1.025, cz);
         box(g, w - 0.03, 0.1, d - 0.04, '#99603a', cx, 2.09, cz);
@@ -891,7 +1018,7 @@ export class OfficeWorld {
             bx += bw + 0.025;
           }
         }
-      } else if (zone === 'records') {
+      } else if (zone === 'records' || zone === 'compliance' || zone === 'legal' || zone === 'vault' || zone === 'archive') {
         // records shelves with binders
         box(g, w - 0.12, 2.08, d - 0.16, '#9c653d', cx, 1.04, cz);
         box(g, w - 0.02, 0.1, d - 0.06, '#bd7d4d', cx, 2.12, cz);
@@ -911,7 +1038,7 @@ export class OfficeWorld {
             bx += bw + 0.03;
           }
         }
-      } else if (zone === 'break') {
+      } else if (zone === 'break' || zone === 'break3') {
         // kitchen counter with coffee machine and snacks
         box(g, w - 0.1, 1.58, d - 0.16, '#2f9f9b', cx, 0.79, cz);
         box(g, w + 0.02, 0.14, d + 0.02, '#fff1d6', cx, 1.65, cz);
@@ -1000,9 +1127,13 @@ export class OfficeWorld {
     const potColors = ['#e07a5f', '#f2b04a', '#7a5cff', '#3dd6c6'];
     const leafGeo = new THREE.IcosahedronGeometry(1, 1);
     let count = 0;
-    for (let r = 0; r < MAP_H; r++) {
-      for (let c = 0; c < MAP_W; c++) {
-        if (charAt(c, r) !== 'p') continue;
+    for (let r = 0; r < this.rowsCount; r++) {
+      for (let c = 0; c < this.cols; c++) {
+        if (this.cell(c, r) !== 'p') continue;
+        if (this.outdoors && this.isOutside(c, r)) {
+          this.buildBigTree(c, r);
+          continue;
+        }
         count++;
         const rand = rng(c * 131 + r * 17 + 5);
         const p = tileToWorld(c, r);
@@ -1084,9 +1215,9 @@ export class OfficeWorld {
 
     // ---- Turnstile counter runs on either side of the lane.
     const gateZ = LOBBY_GATE_Z;
-    // The turnstile lane lines up with the open floor between the lobby tables (x 28–36).
-    const innerL = 28.6;
-    const innerR = 35.4;
+    // The turnstile lane lines up with the wide opening between lobby and boardroom.
+    const innerL = 63.5;
+    const innerR = 72.5;
     const laneMid = (innerL + innerR) / 2;
     const counterMat = '#35c2b5';
     const counterDark = '#239a91';
@@ -1198,8 +1329,8 @@ export class OfficeWorld {
   // --------------------------------------------------------------- extraction
 
   private buildExtraction(): void {
-    const cx = 31;
-    const cz = 40.1;
+    const cx = EXTRACT_CENTER.x;
+    const cz = EXTRACT_CENTER.z;
     const mint = '#55f7c2';
     const gold = '#ffcc33';
 
@@ -1241,16 +1372,17 @@ export class OfficeWorld {
       this.extractArcs.push(pivot);
     }
 
-    // Elevator portal frame against the cutaway ledge
-    box(this.group, 0.34, 2.45, 0.4, gold, cx - 3.2, 1.225, 41.72);
-    box(this.group, 0.34, 2.45, 0.4, gold, cx + 3.2, 1.225, 41.72);
-    box(this.group, 6.9, 0.24, 0.42, '#2fbfa3', cx, 2.52, 41.72);
-    glowBox(this.group, 6.2, 0.09, 0.03, mint, cx, 2.52, 41.5);
-    sphere(this.group, 0.2, gold, cx - 3.2, 2.76, 41.72);
-    sphere(this.group, 0.2, gold, cx + 3.2, 2.76, 41.72);
-    glowBox(this.group, 6.0, 1.02, 0.1, mint, cx, 0.52, 41.86, 0.28);
+    // Extraction portal frame against the lobby's east wall.
+    const px = 84.5;
+    box(this.group, 0.34, 2.45, 0.4, gold, px, 1.225, cz - 3.2);
+    box(this.group, 0.34, 2.45, 0.4, gold, px, 1.225, cz + 3.2);
+    box(this.group, 0.42, 0.24, 6.9, '#2fbfa3', px, 2.52, cz);
+    glowBox(this.group, 0.03, 0.09, 6.2, mint, px - 0.2, 2.52, cz);
+    sphere(this.group, 0.2, gold, px, 2.76, cz - 3.2);
+    sphere(this.group, 0.2, gold, px, 2.76, cz + 3.2);
+    glowBox(this.group, 0.1, 1.02, 6.0, mint, px + 0.06, 0.52, cz, 0.28);
     for (let i = -2; i <= 2; i++) {
-      box(this.group, 0.08, 1.0, 0.16, '#2a7f73', cx + i * 1.2, 0.54, 41.9, { rz: i * 0.07 });
+      box(this.group, 0.16, 1.0, 0.08, '#2a7f73', px + 0.02, 0.54, cz + i * 1.2, { rz: i * 0.07 });
     }
 
     const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), toonMat(mint, { emissive: '#1d8f6c', emissiveIntensity: 0.6 }));
@@ -1285,5 +1417,443 @@ export class OfficeWorld {
     sprite.scale.set(3.2, 0.8, 1);
     this.group.add(sprite);
     this.extractSprite = sprite;
+  }
+
+  // ------------------------------------------------------------- outdoor props
+
+  private buildBigTree(c: number, r: number): void {
+    const rand = rng(c * 131 + r * 17 + 5);
+    const p = tileToWorld(c, r);
+    const g = new THREE.Group();
+    g.position.set(p.x, 0, p.z);
+    g.rotation.y = rand() * Math.PI * 2;
+    this.group.add(g);
+
+    cylinder(g, 0.62, 0.72, 0.22, '#8b6a4f', 0, 0.11, 0, 12);
+    cylinder(g, 0.46, 0.46, 0.08, '#5c4634', 0, 0.24, 0, 12);
+    cylinder(g, 0.2, 0.3, 2.35, '#6b4226', 0, 1.38, 0, 10);
+    box(g, 0.5, 0.25, 0.16, '#5c4634', 0.25, 1.5, 0, { rz: 0.15 });
+    const leafGeo = new THREE.IcosahedronGeometry(1, 1);
+    const greens = ['#2fbf71', '#3fd27a', '#1f9d63', '#66dd8e', '#45c97b'];
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + rand() * 0.4;
+      const rad = i === 0 ? 0 : 0.55 + rand() * 0.55;
+      const size = 0.78 + rand() * 0.42;
+      const leaf = new THREE.Mesh(leafGeo, toonMat(greens[Math.floor(rand() * greens.length)]!));
+      leaf.position.set(Math.cos(a) * rad - 0.25 + (i === 0 ? 0.25 : 0), 2.95 + rand() * 1.15 + (i === 0 ? 0.35 : 0), Math.sin(a) * rad);
+      leaf.scale.set(size * (0.95 + rand() * 0.2), size * (0.8 + rand() * 0.25), size * (0.95 + rand() * 0.2));
+      leaf.rotation.set(rand() * 3, rand() * 3, rand() * 3);
+      leaf.castShadow = true;
+      leaf.receiveShadow = true;
+      g.add(leaf);
+    }
+    outlineGroup(g, 1.035, 24);
+  }
+
+  private buildExteriorProps(): void {
+    this.buildFrontEntrance();
+    this.buildBackEntrance();
+    this.buildPond();
+    this.buildHedges();
+    this.buildCars();
+    this.buildOutdoorTallProps();
+    this.buildPicnicAndBenches();
+    this.addStreetLights();
+  }
+
+  private buildFrontEntrance(): void {
+    const z = FRONT_DOOR.z;
+    const teal = '#35c2b5';
+    const gold = '#ffcc33';
+    // Framed lobby doorway across the gap in the south building wall.
+    for (const x of [62.25, 69.75]) {
+      box(this.group, 0.5, 2.95, 0.62, teal, x, 1.475, z);
+      box(this.group, 0.56, 0.22, 0.68, gold, x, 2.84, z);
+    }
+    box(this.group, 8.2, 0.34, 0.66, '#2a9c93', 66, 2.98, z);
+    // Open sliding glass panels tucked to either side of the doorway.
+    const glassMat = flatMat('#bff8ef', { transparent: true, opacity: 0.28 });
+    box(this.group, 1.85, 2.35, 0.08, '#bff8ef', 63.35, 1.25, 71.35, { mat: glassMat, cast: false, receive: false });
+    box(this.group, 1.85, 2.35, 0.08, '#bff8ef', 68.65, 1.25, 71.35, { mat: glassMat, cast: false, receive: false });
+    box(this.group, 0.09, 2.45, 0.14, gold, 64.3, 1.25, 71.35);
+    box(this.group, 0.09, 2.45, 0.14, gold, 67.7, 1.25, 71.35);
+    glowBox(this.group, 0.12, 0.12, 0.12, '#42d17a', 64.3, 2.5, 71.42);
+    glowBox(this.group, 0.12, 0.12, 0.12, '#42d17a', 67.7, 2.5, 71.42);
+    // Canopy and sign facing the plaza.
+    box(this.group, 9.0, 0.18, 2.7, '#ff5d73', 66, 3.4, 73.0);
+    for (let i = -3; i <= 3; i++) box(this.group, 0.62, 0.2, 2.76, '#fff6e3', 66 + i * 1.24, 3.4, 73.0, { cast: false });
+    glowBox(this.group, 0.45, 0.1, 0.45, '#ffe9a8', 63.2, 3.28, 72.4);
+    glowBox(this.group, 0.45, 0.1, 0.45, '#ffe9a8', 68.8, 3.28, 72.4);
+    const sign = this.makeSignPlane('SYNERGY', 'MAIN LOBBY · FRONT PLAZA', '#ffcc33', '#241c3a', '#3dd6c6');
+    sign.position.set(66, 4.1, 72.3);
+    sign.scale.set(1.65, 0.95, 1);
+    this.group.add(sign);
+    box(this.group, 4.9, 0.1, 0.14, '#ffcc33', 66, 3.58, 71.9);
+    // Doorway mat and directional strips.
+    box(this.group, 6.8, 0.04, 0.24, gold, 66, 0.08, 73.4, { cast: false });
+  }
+
+  private buildBackEntrance(): void {
+    const z = BACK_DOOR.z - 0.14;
+    // Locked staff door on the north wall facing the service lane.
+    box(this.group, 0.46, 2.6, 0.46, '#6d5a9c', 64.85, 1.3, z);
+    box(this.group, 0.46, 2.6, 0.46, '#6d5a9c', 67.15, 1.3, z);
+    box(this.group, 2.76, 0.28, 0.5, '#51417c', 66, 2.58, z);
+    box(this.group, 2.0, 2.3, 0.16, '#4a3b6b', 66, 1.18, z);
+    box(this.group, 0.08, 2.2, 0.1, '#2f2447', 66, 1.18, z - 0.03, { cast: false });
+    box(this.group, 0.16, 0.3, 0.1, '#ff5d73', 66, 1.3, z - 0.12);
+    box(this.group, 0.6, 0.08, 0.06, '#ffcc33', 66, 1.24, z - 0.13, { rz: 0.32, cast: false });
+    const sign = this.makeSignPlane('STAFF ONLY', 'LOCKED · USE FRONT LOBBY', '#7a5cff', '#ffcc33', '#ff8e72');
+    sign.position.set(66, 3.35, 19.7);
+    sign.rotation.y = Math.PI;
+    sign.scale.set(1.35, 0.78, 1);
+    this.group.add(sign);
+    glowBox(this.group, 0.24, 0.14, 0.1, '#ff5d73', 66, 2.79, 19.68);
+  }
+
+  private buildPond(): void {
+    for (const comp of this.componentsOf('~', true)) {
+      const x0 = comp.minC * TILE;
+      const x1 = (comp.maxC + 1) * TILE;
+      const z0 = comp.minR * TILE;
+      const z1 = (comp.maxR + 1) * TILE;
+      const cx = (x0 + x1) / 2;
+      const cz = (z0 + z1) / 2;
+      const w = x1 - x0;
+      const d = z1 - z0;
+      const rim = new THREE.Mesh(new THREE.RingGeometry(Math.max(w, d) * 0.34, Math.max(w, d) * 0.5, 44), flatMat('#c9b79c'));
+      rim.rotation.x = -Math.PI / 2;
+      rim.position.set(cx, 0.05, cz);
+      rim.scale.set(w / Math.max(w, d), 1, d / Math.max(w, d));
+      this.group.add(rim);
+      const water = new THREE.Mesh(new THREE.CircleGeometry(Math.max(w, d) * 0.42, 44), flatMat('#67d5f2', { transparent: true, opacity: 0.86 }));
+      water.rotation.x = -Math.PI / 2;
+      water.position.set(cx, 0.065, cz);
+      water.scale.set(w / Math.max(w, d), d / Math.max(w, d), 1);
+      this.group.add(water);
+      // Tiered fountain centerpiece.
+      cylinder(this.group, 0.46, 0.58, 0.46, '#d6c5a8', cx, 0.26, cz, 12);
+      cylinder(this.group, 0.62, 0.3, 0.18, '#ead9bb', cx, 0.58, cz, 12);
+      cylinder(this.group, 0.24, 0.34, 0.6, '#c4b295', cx, 0.96, cz, 12);
+      sphere(this.group, 0.26, '#9be8ff', cx, 1.36, cz);
+      // Lily pads and rocks.
+      const pads: Array<[number, number, number]> = [[-1.25, 0.65, 0.28], [1.2, -0.8, 0.24], [-0.4, -1.3, 0.22]];
+      for (const [dx, dz, rad] of pads) {
+        cylinder(this.group, rad, rad, 0.035, '#4fbf7f', cx + dx, 0.078, cz + dz, 12, { cast: false });
+        sphere(this.group, 0.08, '#ff8fb8', cx + dx + 0.08, 0.11, cz + dz);
+      }
+      sphere(this.group, 0.32, '#a79bbd', cx - Math.max(w, d) * 0.38, 0.12, cz + Math.max(w, d) * 0.22);
+      sphere(this.group, 0.24, '#8f84a8', cx + Math.max(w, d) * 0.36, 0.1, cz - Math.max(w, d) * 0.28);
+    }
+  }
+
+  private buildHedges(): void {
+    const leafGeo = new THREE.IcosahedronGeometry(0.56, 1);
+    const greens = ['#2f9e5b', '#37ae65', '#297f4c', '#42b972'];
+    for (const comp of this.componentsOf('h', true)) {
+      const g = new THREE.Group();
+      this.group.add(g);
+      for (const [c, r] of comp.cells) {
+        const p = tileToWorld(c, r);
+        const rand = rng(c * 53 + r * 29 + 11);
+        box(g, TILE * 0.92, 1.5, TILE * 0.92, greens[(c + r) % greens.length]!, p.x, 0.75, p.z);
+        for (let i = 0; i < 2; i++) {
+          const leaf = new THREE.Mesh(leafGeo, toonMat(greens[(c + r + i) % greens.length]!));
+          leaf.position.set(p.x + (rand() - 0.5) * 0.9, 1.55 + rand() * 0.15, p.z + (rand() - 0.5) * 0.9);
+          leaf.scale.set(0.85 + rand() * 0.25, 0.62 + rand() * 0.2, 0.85 + rand() * 0.25);
+          leaf.rotation.set(rand() * 2, rand() * 3, rand() * 2);
+          leaf.castShadow = true;
+          g.add(leaf);
+        }
+      }
+    }
+  }
+
+  private buildCars(): void {
+    const colors = ['#ff5d73', '#3dd6c6', '#ffcc33', '#7a5cff', '#60a5fa', '#fb923c', '#f472b6', '#a3e635'];
+    for (const comp of this.componentsOf('d', true)) {
+      const x0 = comp.minC * TILE;
+      const x1 = (comp.maxC + 1) * TILE;
+      const z0 = comp.minR * TILE;
+      const z1 = (comp.maxR + 1) * TILE;
+      const w = x1 - x0;
+      const d = z1 - z0;
+      const cx = (x0 + x1) / 2;
+      const cz = (z0 + z1) / 2;
+      const zone = this.zone(comp.minC, comp.minR);
+      const alongX = w > d || (zone === 'backalley' && comp.maxC - comp.minC >= 1);
+      const length = Math.max(w, d) >= 4 ? Math.min(3.25, Math.max(w, d) * 0.82) : 2.35;
+      const color = colors[(comp.minC * 7 + comp.minR * 13) % colors.length]!;
+      const g = new THREE.Group();
+      g.position.set(cx, 0, cz);
+      g.rotation.y = alongX ? Math.PI / 2 : 0;
+      this.group.add(g);
+      const hl = length / 2;
+      box(g, 1.34, 0.46, length, color, 0, 0.5, 0);
+      box(g, 1.26, 0.14, length * 0.95, shade(color, -0.1), 0, 0.3, 0);
+      box(g, 1.16, 0.34, length * 0.55, shade(color, 0.08), 0, 0.88, length * 0.05);
+      box(g, 1.02, 0.2, 0.05, '#bfe9ff', 0, 0.91, length * 0.05 - length * 0.29);
+      box(g, 1.02, 0.2, 0.05, '#bfe9ff', 0, 0.91, length * 0.05 + length * 0.29);
+      for (const zz of [-hl + 0.45, hl - 0.45]) {
+        cylinder(g, 0.25, 0.25, 0.18, '#2a2238', -0.67, 0.24, zz, 10, { rz: Math.PI / 2 });
+        cylinder(g, 0.25, 0.25, 0.18, '#2a2238', 0.67, 0.24, zz, 10, { rz: Math.PI / 2 });
+      }
+      glowBox(g, 0.28, 0.12, 0.04, '#ffe9a8', -0.4, 0.52, -hl - 0.01);
+      glowBox(g, 0.28, 0.12, 0.04, '#ffe9a8', 0.4, 0.52, -hl - 0.01);
+      glowBox(g, 0.24, 0.1, 0.04, '#ff5d73', -0.4, 0.52, hl + 0.01);
+      glowBox(g, 0.24, 0.1, 0.04, '#ff5d73', 0.4, 0.52, hl + 0.01);
+      outlineGroup(g, 1.03, 26);
+    }
+  }
+
+  private buildOutdoorTallProps(): void {
+    for (const comp of this.componentsOf('c', true)) {
+      const x0 = comp.minC * TILE;
+      const x1 = (comp.maxC + 1) * TILE;
+      const z0 = comp.minR * TILE;
+      const z1 = (comp.maxR + 1) * TILE;
+      const w = x1 - x0;
+      const d = z1 - z0;
+      const cx = (x0 + x1) / 2;
+      const cz = (z0 + z1) / 2;
+      const zone = this.zone(comp.minC, comp.minR);
+      const wCells = comp.maxC - comp.minC + 1;
+      if (zone === 'plaza' && wCells >= 4) this.buildFoodTruck(cx, cz, w, d);
+      else if (wCells >= 3) this.buildTallTruck(cx, cz, w, d, zone === 'loading' ? 'delivery' : 'van');
+      else if (zone === 'loading' || zone === 'backalley') this.buildDumpster(cx, cz, w, d, (comp.minC + comp.minR) % 2 === 0);
+      else this.buildCratePile(cx, cz, w, d, comp.minC + comp.minR);
+    }
+  }
+
+  private buildFoodTruck(cx: number, cz: number, w: number, d: number): void {
+    const g = new THREE.Group();
+    g.position.set(cx, 0, cz);
+    this.group.add(g);
+    const bodyW = w - 0.8;
+    const bodyD = d - 0.7;
+    const frontZ = bodyD / 2;
+    box(g, bodyW, 2.35, bodyD, '#ffe0a3', 0, 1.42, 0);
+    box(g, bodyW + 0.06, 0.28, bodyD + 0.06, '#ff5d73', 0, 2.5, 0);
+    box(g, bodyW + 0.06, 0.24, bodyD + 0.06, '#35c2b5', 0, 0.42, 0);
+    // Cab at the east end.
+    box(g, 1.75, 1.5, bodyD * 0.92, '#ffcc33', bodyW / 2 - 0.7, 1.25, 0);
+    box(g, 1.2, 0.62, bodyD * 0.86, '#bfe9ff', bodyW / 2 - 0.72, 1.72, 0, { cast: false });
+    // Serving window + counter on the south face (toward the plaza).
+    box(g, 3.4, 1.2, 0.12, '#2a2238', -1.0, 1.68, frontZ + 0.02);
+    glowBox(g, 3.0, 0.88, 0.05, '#ffe9a8', -1.0, 1.7, frontZ + 0.09);
+    box(g, 3.7, 0.14, 0.62, '#fff6e3', -1.0, 1.0, frontZ + 0.32);
+    // Striped awning over the counter.
+    for (let i = 0; i < 6; i++) {
+      box(g, 0.62, 0.12, 1.0, i % 2 === 0 ? '#ff5d73' : '#fff6e3', -2.6 + i * 0.64, 2.38, frontZ + 0.5, { rx: -0.22, cast: false });
+    }
+    const sign = this.makeSignPlane('SNACKS', 'HOT FOOD · COLD DRINKS', '#ffcc33', '#241c3a', '#ff5d73');
+    sign.position.set(-0.3, 3.05, frontZ - 0.05);
+    sign.scale.set(1.05, 0.62, 1);
+    g.add(sign);
+    // Wheels
+    for (const xx of [-bodyW * 0.32, bodyW * 0.3]) {
+      cylinder(g, 0.42, 0.42, 0.26, '#2a2238', xx, 0.44, -bodyD / 2 + 0.25, 12, { rx: Math.PI / 2 });
+      cylinder(g, 0.42, 0.42, 0.26, '#2a2238', xx, 0.44, bodyD / 2 - 0.25, 12, { rx: Math.PI / 2 });
+    }
+    outlineGroup(g, 1.025, 40);
+  }
+
+  private buildTallTruck(cx: number, cz: number, w: number, d: number, kind: 'delivery' | 'van'): void {
+    const g = new THREE.Group();
+    g.position.set(cx, 0, cz);
+    this.group.add(g);
+    const bodyW = w - 0.55;
+    const bodyD = d - 0.55;
+    const color = kind === 'delivery' ? '#f3ece0' : '#7a5cff';
+    const cabColor = kind === 'delivery' ? '#ffcc33' : '#3dd6c6';
+    box(g, bodyW, 2.1, bodyD, color, 0, 1.38, 0);
+    box(g, bodyW + 0.05, 0.22, bodyD + 0.05, kind === 'delivery' ? '#ff5d73' : '#2a2148', 0, 2.5, 0);
+    const cabW = 1.6;
+    box(g, cabW, 1.45, bodyD * 0.94, cabColor, bodyW / 2 - 0.55, 1.12, 0);
+    box(g, cabW * 0.8, 0.55, bodyD * 0.86, '#bfe9ff', bodyW / 2 - 0.58, 1.55, 0, { cast: false });
+    if (kind === 'delivery') {
+      const logo = this.makeSignPlane('GROUNDS', 'SYNERGY FACILITIES', '#3dd6c6', '#241c3a', '#ffcc33');
+      logo.position.set(-1.2, 1.5, bodyD / 2 + 0.03);
+      logo.scale.set(0.95, 0.55, 1);
+      g.add(logo);
+    }
+    for (const xx of [-bodyW * 0.3, bodyW * 0.26]) {
+      cylinder(g, 0.4, 0.4, 0.26, '#2a2238', xx, 0.42, -bodyD / 2 + 0.2, 12, { rx: Math.PI / 2 });
+      cylinder(g, 0.4, 0.4, 0.26, '#2a2238', xx, 0.42, bodyD / 2 - 0.2, 12, { rx: Math.PI / 2 });
+    }
+    outlineGroup(g, 1.03, 32);
+  }
+
+  private buildDumpster(cx: number, cz: number, w: number, d: number, blue: boolean): void {
+    const g = new THREE.Group();
+    g.position.set(cx, 0, cz);
+    this.group.add(g);
+    const color = blue ? '#3b6fd4' : '#2f9e5b';
+    box(g, w - 0.4, 1.45, d - 0.3, color, 0, 0.78, 0);
+    box(g, w - 0.3, 0.14, d - 0.2, shade(color, 0.08), 0, 1.56, -0.08, { rx: -0.08 });
+    box(g, w - 0.22, 0.16, 0.26, shade(color, -0.12), 0, 0.26, -d / 2 + 0.2);
+    box(g, w - 0.22, 0.16, 0.26, shade(color, -0.12), 0, 0.26, d / 2 - 0.2);
+    box(g, w - 0.7, 0.2, 0.06, '#fff6e3', 0, 1.02, d / 2 - 0.13, { cast: false });
+    for (const xx of [-w * 0.34, w * 0.34]) {
+      for (const zz of [-d * 0.34, d * 0.34]) {
+        cylinder(g, 0.16, 0.16, 0.12, '#2a2238', xx, 0.16, zz, 8, { rz: Math.PI / 2 });
+      }
+    }
+    outlineGroup(g, 1.03, 28);
+  }
+
+  private buildCratePile(cx: number, cz: number, w: number, d: number, seed: number): void {
+    const g = new THREE.Group();
+    g.position.set(cx, 0, cz);
+    this.group.add(g);
+    const rand = rng(seed * 19 + 3);
+    const n = Math.max(2, Math.round(w * d * 0.7));
+    const cols = ['#d9a066', '#c98f55', '#e0b67c', '#b87f4a'];
+    for (let i = 0; i < n; i++) {
+      const sz = 0.62 + rand() * 0.38;
+      const px = (rand() - 0.5) * Math.max(0.4, w - 1.3);
+      const pz = (rand() - 0.5) * Math.max(0.3, d - 1.2);
+      const py = i < 2 ? sz / 2 : i < 4 ? sz + 0.42 : sz * 2 + 0.25;
+      const c = cols[Math.floor(rand() * cols.length)]!;
+      box(g, sz, sz, sz, c, px, py, pz);
+      box(g, sz + 0.03, 0.08, 0.1, '#8a5f33', px, py, pz, { cast: false });
+    }
+    outlineGroup(g, 1.035, 24);
+  }
+
+  private buildPicnicAndBenches(): void {
+    // Picnic tables / loading pallets on 't'.
+    for (const comp of this.componentsOf('t', true)) {
+      const x0 = comp.minC * TILE;
+      const x1 = (comp.maxC + 1) * TILE;
+      const z0 = comp.minR * TILE;
+      const z1 = (comp.maxR + 1) * TILE;
+      const w = x1 - x0;
+      const d = z1 - z0;
+      const cx = (x0 + x1) / 2;
+      const cz = (z0 + z1) / 2;
+      const zone = this.zone(comp.minC, comp.minR);
+      if (zone === 'loading') {
+        const g = new THREE.Group();
+        g.position.set(cx, 0, cz);
+        this.group.add(g);
+        const pw = Math.min(2.6, w - 0.3);
+        const pd = Math.min(1.8, d - 0.3);
+        box(g, pw, 0.16, pd, '#b98a5e', 0, 0.1, 0);
+        box(g, pw, 0.12, pd, '#a8794f', 0, 0.26, 0);
+        box(g, pw - 0.35, 0.62, pd - 0.35, '#d9c3a3', 0, 0.66, 0);
+        box(g, pw - 0.35, 0.08, pd - 0.3, '#fff6e3', 0, 0.82, 0, { cast: false });
+        outlineGroup(g, 1.03, 24);
+        continue;
+      }
+      const g = new THREE.Group();
+      g.position.set(cx, 0, cz);
+      g.rotation.y = w >= d ? 0 : Math.PI / 2;
+      this.group.add(g);
+      const len = Math.min(3.6, Math.max(2.2, Math.max(w, d) * 0.8));
+      const wood = '#d89b62';
+      box(g, len, 0.14, 0.9, wood, 0, 0.82, 0);
+      box(g, len, 0.11, 0.34, '#c98f55', 0, 0.5, 0.78);
+      box(g, len, 0.11, 0.34, '#c98f55', 0, 0.5, -0.78);
+      for (const xx of [-len * 0.34, len * 0.34]) {
+        box(g, 0.13, 0.78, 0.13, '#8a5f33', xx, 0.4, 0.3);
+        box(g, 0.13, 0.78, 0.13, '#8a5f33', xx, 0.4, -0.3);
+        box(g, 0.13, 0.62, 0.13, '#8a5f33', xx, 0.32, 0.78);
+        box(g, 0.13, 0.62, 0.13, '#8a5f33', xx, 0.32, -0.78);
+      }
+      outlineGroup(g, 1.03, 26);
+    }
+    // Park benches on 's'.
+    const benchColors = ['#ff6b7a', '#3dd6c6', '#ffcc33', '#7a5cff'];
+    let bi = 0;
+    for (const comp of this.componentsOf('s', true)) {
+      const x0 = comp.minC * TILE;
+      const x1 = (comp.maxC + 1) * TILE;
+      const z0 = comp.minR * TILE;
+      const z1 = (comp.maxR + 1) * TILE;
+      const w = x1 - x0;
+      const d = z1 - z0;
+      const cx = (x0 + x1) / 2;
+      const cz = (z0 + z1) / 2;
+      const alongX = w >= d;
+      const color = benchColors[bi++ % benchColors.length]!;
+      const g = new THREE.Group();
+      g.position.set(cx, 0, cz);
+      g.rotation.y = alongX ? 0 : Math.PI / 2;
+      this.group.add(g);
+      const len = Math.min(3.0, Math.max(1.6, (alongX ? w : d) * 0.78));
+      box(g, len, 0.13, 0.56, color, 0, 0.54, 0);
+      box(g, len, 0.56, 0.12, shade(color, -0.08), 0, 0.86, -0.25);
+      for (const xx of [-len * 0.36, len * 0.36]) {
+        box(g, 0.12, 0.52, 0.46, '#2a2238', xx, 0.27, 0);
+        box(g, 0.12, 0.46, 0.1, '#2a2238', xx, 0.88, -0.25);
+      }
+      outlineGroup(g, 1.03, 22);
+    }
+  }
+
+  private addStreetLights(): void {
+    for (const x of [12, 40, 92, 116]) {
+      const g = new THREE.Group();
+      g.position.set(x, 0, 88.9);
+      this.group.add(g);
+      cylinder(g, 0.1, 0.16, 3.3, '#2f2b47', 0, 1.65, 0, 10);
+      box(g, 0.12, 0.12, 0.9, '#2f2b47', 0, 3.28, 0.4);
+      box(g, 0.46, 0.16, 0.62, '#ffcc33', 0, 3.24, 0.82);
+      glowBox(g, 0.34, 0.08, 0.5, '#fff2b8', 0, 3.14, 0.82);
+      outlineGroup(g, 1.04, 18);
+    }
+  }
+
+  // ---------------------------------------------------------------- elevators
+
+  private buildElevators(): void {
+    for (const tp of TRAVEL_POINTS) {
+      if (tp.area !== this.area) continue;
+      const g = new THREE.Group();
+      if (this.area === 'ground') {
+        // West wall of the lobby; local +z faces east into the lobby.
+        g.position.set(47.94, 0, tp.z);
+        g.rotation.y = Math.PI / 2;
+      } else {
+        // North face of the south foyer wall; local +z faces north into the foyer.
+        g.position.set(tp.x, 0, 49.94);
+        g.rotation.y = Math.PI;
+      }
+      this.group.add(g);
+
+      const accent = tp.destArea === 'floor2' ? '#ffcc33' : tp.destArea === 'floor3' ? '#a78bfa' : '#3dd6c6';
+      const bg = tp.destArea === 'floor2' ? '#ffcc33' : tp.destArea === 'floor3' ? '#a78bfa' : '#3dd6c6';
+      const fg = '#241c3a';
+      // Door recess, frame, and sliding panels.
+      box(g, 2.25, 2.5, 0.2, '#2a2148', 0, 1.25, 0.06);
+      box(g, 2.0, 2.28, 0.12, '#59628f', 0, 1.14, 0.14);
+      box(g, 0.98, 2.28, 0.14, '#6e7ab8', -0.5, 1.14, 0.16);
+      box(g, 0.98, 2.28, 0.14, '#6e7ab8', 0.5, 1.14, 0.16);
+      box(g, 0.06, 2.18, 0.16, '#2a2148', 0, 1.14, 0.18, { cast: false });
+      glowBox(g, 1.7, 0.08, 0.06, '#55f7c2', 0, 2.3, 0.22);
+      box(g, 0.24, 2.6, 0.34, '#ffcc33', -1.22, 1.3, 0.12);
+      box(g, 0.24, 2.6, 0.34, '#ffcc33', 1.22, 1.3, 0.12);
+      box(g, 2.7, 0.24, 0.38, '#2fbfa3', 0, 2.64, 0.12);
+      box(g, 0.14, 0.14, 0.14, accent, -1.22, 2.74, 0.16);
+      box(g, 0.14, 0.14, 0.14, accent, 1.22, 2.74, 0.16);
+      // Call panel beside the door.
+      box(g, 0.24, 0.42, 0.1, '#fff6e3', 1.62, 1.24, 0.12);
+      glowBox(g, 0.12, 0.1, 0.04, accent, 1.62, 1.36, 0.18);
+      glowBox(g, 0.08, 0.08, 0.04, '#42d17a', 1.62, 1.18, 0.18);
+      // Destination sign above the frame.
+      const sign = this.makeSignPlane(tp.destLabel, 'ELEVATOR', bg, fg, '#fff6e3');
+      sign.position.set(0, 3.42, 0.18);
+      sign.scale.set(0.85, 0.5, 1);
+      g.add(sign);
+      box(g, 2.1, 0.08, 0.12, '#ffcc33', 0, 2.98, 0.16);
+      // Floor mat in front of the doors.
+      box(g, 2.2, 0.03, 1.15, accent, 0, 0.06, 0.85, { cast: false });
+      // Directional chevrons on the mat.
+      for (let i = 0; i < 3; i++) {
+        box(g, 0.36, 0.04, 0.12, '#241c3a', 0, 0.08, 0.5 + i * 0.28, { cast: false });
+      }
+      outlineGroup(g, 1.025, 36);
+    }
   }
 }

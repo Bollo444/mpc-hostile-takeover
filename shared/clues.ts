@@ -1,49 +1,126 @@
-import { TILE, tileToWorld } from './map';
+import { TILE, zoneAtTile, type AreaId, type ZoneId } from './map';
 
 /** In-world clue pickup locations for cold-case (unknown target) contracts. */
 export interface ClueSpot {
   id: string;
   label: string;
   room: string;
+  area: AreaId;
   col: number;
   row: number;
   x: number;
   z: number;
 }
 
-const SPOT_DEFS: ReadonlyArray<{ id: string; label: string; room: string; col: number; row: number }> = [
-  { id: 'coffee', label: 'Coffee-stained memo', room: 'Break Room', col: 4, row: 3 },
-  { id: 'break2', label: 'Donut-box napkin', room: 'Break Room', col: 3, row: 8 },
-  { id: 'server', label: 'Server-room printout', room: 'IT Room', col: 13, row: 3 },
-  { id: 'exec', label: 'Crumpled exec memo', room: 'Executive Suite', col: 24, row: 3 },
-  { id: 'exec2', label: 'Gold-plated business card', room: 'Executive Suite', col: 28, row: 2 },
-  { id: 'corridor', label: 'Dropped sticky note', room: 'Main Corridor', col: 8, row: 8 },
-  { id: 'pit', label: 'Water-cooler gossip', room: 'The Pit', col: 9, row: 13 },
-  { id: 'pit2', label: 'Shredded performance review', room: 'The Pit', col: 5, row: 13 },
-  { id: 'boardroom', label: 'Boardroom tablet', room: 'Boardroom', col: 21, row: 13 },
-  { id: 'board2', label: 'Projector remote', room: 'Boardroom', col: 22, row: 13 },
-  { id: 'records', label: 'Misfiled folder', room: 'Records Room', col: 8, row: 17 },
-  { id: 'lobby', label: 'Visitor sign-in sheet', room: 'Lobby', col: 15, row: 18 },
-  { id: 'security', label: 'CCTV still frame', room: 'Security Room', col: 25, row: 19 },
-  { id: 'sec2', label: 'Locker-room tip', room: 'Security Room', col: 29, row: 17 },
+type SpotDef = { id: string; label: string; room: string; area: AreaId; col: number; row: number };
+
+const GROUND_SPOTS: readonly SpotDef[] = [
+  { id: 'coffee', label: 'Coffee-stained memo', room: 'Break Room', area: 'ground', col: 15, row: 18 },
+  { id: 'break2', label: 'Donut-box napkin', room: 'Break Room', area: 'ground', col: 20, row: 16 },
+  { id: 'server', label: 'Server-room printout', room: 'IT Room', area: 'ground', col: 28, row: 18 },
+  { id: 'exec', label: 'Crumpled exec memo', room: 'Executive Suite', area: 'ground', col: 39, row: 14 },
+  { id: 'exec2', label: 'Gold-plated business card', room: 'Executive Suite', area: 'ground', col: 48, row: 17 },
+  { id: 'corridor', label: 'Dropped sticky note', room: 'Main Corridor', area: 'ground', col: 20, row: 21 },
+  { id: 'pit', label: 'Water-cooler gossip', room: 'The Pit', area: 'ground', col: 17, row: 25 },
+  { id: 'pit2', label: 'Shredded performance review', room: 'The Pit', area: 'ground', col: 21, row: 27 },
+  { id: 'boardroom', label: 'Boardroom tablet', room: 'Boardroom', area: 'ground', col: 31, row: 27 },
+  { id: 'board2', label: 'Projector remote', room: 'Boardroom', area: 'ground', col: 38, row: 24 },
+  { id: 'records', label: 'Misfiled folder', room: 'Records Room', area: 'ground', col: 16, row: 30 },
+  { id: 'lobby', label: 'Visitor sign-in sheet', room: 'Lobby', area: 'ground', col: 30, row: 34 },
+  { id: 'security', label: 'CCTV still frame', room: 'Security Room', area: 'ground', col: 48, row: 30 },
+  { id: 'sec2', label: 'Locker-room tip', room: 'Security Room', area: 'ground', col: 48, row: 33 },
 ];
 
+const EXTERIOR_SPOTS: readonly SpotDef[] = [
+  { id: 'foodtruck', label: 'Food-truck order slip', room: 'Front Plaza', area: 'ground', col: 49, row: 39 },
+  { id: 'fountain', label: 'Coins and a receipt', room: 'Front Plaza Fountain', area: 'ground', col: 33, row: 40 },
+  { id: 'picnic', label: 'Parking-lot drop', room: 'Front Parking', area: 'ground', col: 9, row: 40 },
+  { id: 'loadingdock', label: 'Delivery manifest', room: 'Loading Dock', area: 'ground', col: 29, row: 8 },
+  { id: 'backalley', label: 'Dumpster-dived envelope', room: 'Back Alley', area: 'ground', col: 43, row: 6 },
+  { id: 'backgarden', label: 'Groundskeeper’s note', room: 'Back Garden', area: 'ground', col: 9, row: 7 },
+  { id: 'backlane', label: 'Trucker’s dispatch slip', room: 'Back Alley', area: 'ground', col: 36, row: 4 },
+];
+
+const FLOOR2_SPOTS: readonly SpotDef[] = [
+  { id: 'legal', label: 'Redlined contract', room: 'Legal Department', area: 'floor2', col: 3, row: 8 },
+  { id: 'finance', label: 'Quarterly ledger', room: 'Finance', area: 'floor2', col: 19, row: 9 },
+  { id: 'compliance', label: 'Audit binder', room: 'Compliance Office', area: 'floor2', col: 35, row: 7 },
+  { id: 'f2hall', label: 'Hallway sticky note', room: 'Floor 2 Hallway', area: 'floor2', col: 20, row: 13 },
+  { id: 'f2conf', label: 'Conference call transcript', room: 'Conference Room', area: 'floor2', col: 2, row: 16 },
+  { id: 'f2lounge', label: 'Wellness-room brochure', room: 'Wellness Lounge', area: 'floor2', col: 6, row: 24 },
+  { id: 'f2archive', label: 'Archive box label', room: 'Archive', area: 'floor2', col: 34, row: 24 },
+];
+
+const FLOOR3_SPOTS: readonly SpotDef[] = [
+  { id: 'rnd', label: 'Prototype lab notes', room: 'R&D Lab', area: 'floor3', col: 6, row: 9 },
+  { id: 'exec3', label: 'Executive calendar', room: 'Executive Suite', area: 'floor3', col: 15, row: 9 },
+  { id: 'skyboard', label: 'Sky-boardroom napkin', room: 'Sky Boardroom', area: 'floor3', col: 34, row: 8 },
+  { id: 'f3hall', label: 'Dropped keycard log', room: 'Floor 3 Hallway', area: 'floor3', col: 10, row: 12 },
+  { id: 'studio', label: 'Design sprint sticky note', room: 'Innovation Studio', area: 'floor3', col: 5, row: 18 },
+  { id: 'skylounge', label: 'Cocktail-napkin confession', room: 'Sky Lounge', area: 'floor3', col: 34, row: 18 },
+  { id: 'vault', label: 'Vault sign-out sheet', room: 'Records Vault', area: 'floor3', col: 5, row: 24 },
+  { id: 'f3break', label: 'Barista’s cup sleeve', room: 'Floor 3 Break Room', area: 'floor3', col: 37, row: 21 },
+];
+
+const SPOT_DEFS: readonly SpotDef[] = [...GROUND_SPOTS, ...EXTERIOR_SPOTS, ...FLOOR2_SPOTS, ...FLOOR3_SPOTS];
+
 export const CLUE_SPOTS: readonly ClueSpot[] = SPOT_DEFS.map((s) => {
-  const p = tileToWorld(s.col, s.row);
+  const p = { x: (s.col + 0.5) * TILE, z: (s.row + 0.5) * TILE };
   return { ...s, x: p.x, z: p.z };
 });
 
-/** Readable room name for a floor tile, used in witness clues and map labels. */
-export function zoneNameAtTile(col: number, row: number): string {
-  if (row <= 5) return col <= 9 ? 'Break Room' : col <= 19 ? 'IT Room' : 'Executive Suite';
-  if (row <= 8) return 'Main Corridor';
-  if (row <= 14) return col <= 17 ? 'The Pit' : 'Boardroom';
-  if (row <= 20) return col <= 9 ? 'Records Room' : col <= 19 ? 'Lobby' : 'Security Room';
-  return 'the office';
+const ZONE_NAMES: Record<ZoneId, string> = {
+  break: 'Break Room',
+  server: 'IT Room',
+  exec: 'Executive Suite',
+  'north-corridor': 'Service Corridor',
+  corridor: 'Main Corridor',
+  pit: 'The Pit',
+  boardroom: 'Boardroom',
+  compliance: 'Compliance Office',
+  records: 'Records Room',
+  lobby: 'Lobby',
+  security: 'Security Room',
+  legal: 'Legal Department',
+  finance: 'Finance',
+  hallway: 'Hallway',
+  conference: 'Conference Room',
+  bullpen: 'Open Bullpen',
+  marketing: 'Marketing',
+  lounge: 'Wellness Lounge',
+  foyer: 'Elevator Foyer',
+  archive: 'Archive',
+  rnd: 'R&D Lab',
+  exec3: 'Executive Suite',
+  skyboard: 'Sky Boardroom',
+  studio: 'Innovation Studio',
+  atrium: 'Atrium',
+  skylounge: 'Sky Lounge',
+  vault: 'Records Vault',
+  break3: 'Break Room',
+  parking: 'Front Parking',
+  plaza: 'Front Plaza',
+  street: 'Street',
+  sidewalk: 'Sidewalk',
+  loading: 'Loading Dock',
+  garden: 'Back Garden',
+  backalley: 'Back Alley',
+  sidepath: 'Building Perimeter',
+  grounds: 'Grounds',
+};
+
+/** Readable room name for a tile on a floor, used in witness clues, labels, and hints. */
+export function zoneNameAtTile(area: AreaId, col: number, row: number): string {
+  const zone = zoneAtTile(area, col, row);
+  if (zone === 'hallway') return area === 'floor3' ? 'Floor 3 Hallway' : 'Floor 2 Hallway';
+  if (zone === 'foyer') return area === 'floor3' ? 'Floor 3 Elevator Foyer' : 'Floor 2 Elevator Foyer';
+  if (zone === 'break' && area === 'ground') return 'Break Room';
+  if (zone === 'exec' && area === 'ground') return 'Executive Suite';
+  return ZONE_NAMES[zone];
 }
 
-export function zoneNameAtWorld(x: number, z: number): string {
-  return zoneNameAtTile(Math.floor(x / TILE), Math.floor(z / TILE));
+export function zoneNameAtWorld(area: AreaId, x: number, z: number): string {
+  return zoneNameAtTile(area, Math.floor(x / TILE), Math.floor(z / TILE));
 }
 
 function hashSeed(text: string): number {

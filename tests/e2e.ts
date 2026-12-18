@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
 import { createGameServer } from '../server/app';
-import { ESCAPE_POINT, GATE_POS } from '../shared/map';
+import { ESCAPE_POINT, FRONT_DOOR, GATE_POS, KIOSK_POS, LOBBY_GATE_Z, travelPointNear, type AreaId } from '../shared/map';
 import { CHECKPOINT_RANGE } from '../shared/contracts';
 
 interface DebugShape {
@@ -14,8 +14,10 @@ interface DebugShape {
   agentId: string | null;
   selectedAgentId: string;
   touch: boolean;
-  self: { x: number; z: number; name: string; color: string; jailed: boolean; agentId: string } | null;
-  players: Array<{ id: string; name: string; agentId: string; x: number; z: number; self: boolean; jailed: boolean }>;
+  area: AreaId;
+  areas: AreaId[];
+  self: { x: number; z: number; area: AreaId; name: string; color: string; jailed: boolean; agentId: string } | null;
+  players: Array<{ id: string; name: string; agentId: string; area: AreaId; x: number; z: number; self: boolean; jailed: boolean }>;
   contract: {
     state: string;
     targetId: string | null;
@@ -32,12 +34,30 @@ interface DebugShape {
   lobbyAccess: boolean;
   phoneStashed: boolean;
   phoneUsed: boolean;
-  stashMs: number;
-  jail: { phase: string; action: string | null } | null;
+  phoneTaken: boolean;
+  camYaw: number;
+  camera: { x: number; y: number; z: number };
+  jail: {
+    phase: string;
+    action: string | null;
+    hasKey: boolean;
+    phonePattern: string[];
+    phoneStep: number;
+    phoneHideStatus: string;
+    phoneTaken: boolean;
+    suspicion: number;
+    checkActive: boolean;
+    checkKind: string | null;
+    checkMs: number;
+    actionProgress: number;
+    canUsePhone: boolean;
+    canUseKey: boolean;
+  } | null;
   basement: boolean;
   lastBark: string | null;
   npcsAlive: number;
-  guards: Array<{ id: string; state: string; x: number; z: number }>;
+  npcsAliveOnArea: number;
+  guards: Array<{ id: string; area: AreaId; state: string; x: number; z: number }>;
   render: { calls: number; triangles: number };
   menuHidden: boolean;
   resultOpen: boolean;
@@ -104,22 +124,39 @@ async function waitHold(page: Page, timeoutMs: number): Promise<DebugShape> {
   return state.result;
 }
 
+async function getCamYaw(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const dbg = (window as unknown as { __MPC_DEBUG__?: () => DebugShape }).__MPC_DEBUG__;
+    return dbg ? dbg().camYaw : Math.PI;
+  });
+}
+
+/** Convert a desired world-space move direction into local joystick/key input for the current follow camera. */
+function localForWorld(camYaw: number, wx: number, wz: number): { dx: number; dy: number } {
+  const s = Math.sin(camYaw);
+  const c = Math.cos(camYaw);
+  return {
+    dx: -c * wx + s * wz,
+    dy: -(s * wx + c * wz),
+  };
+}
+
 /**
- * Hold a key until the predicate matches. The watcher runs inside the page and lets go of the key in the
- * same tick the condition becomes true, so slow headless frames cannot add input-release drift.
+ * Hold one or more keyboard keys until the predicate matches. The watcher runs inside the page and lets go of
+ * the keys in the same tick the condition becomes true, so slow headless frames cannot add release drift.
  */
-async function holdKeyUntil(
+async function holdKeysUntil(
   page: Page,
-  key: string,
+  keys: string[],
   predicate: (d: DebugShape) => boolean,
   timeoutMs = 5000,
 ): Promise<DebugShape> {
   await page.bringToFront();
-  const code = /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : key;
-  await page.keyboard.down(key);
+  const codes = keys.map((key) => (/^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : key));
+  for (const key of keys) await page.keyboard.down(key);
   try {
     await page.evaluate(
-      ({ predSrc, timeoutMs: limit, code: keyCode, keyName }) => {
+      ({ predSrc, timeoutMs: limit, keys: keyNames, codes: keyCodes }) => {
         const w = window as unknown as {
           __MPC_DEBUG__?: () => DebugShape;
           __e2eHold?: { done: boolean; result: DebugShape | null; error: string | null };
@@ -140,7 +177,9 @@ async function holdKeyUntil(
             if (d && pred(d)) {
               state.result = d;
               state.done = true;
-              w.dispatchEvent(new KeyboardEvent('keyup', { key: keyName, code: keyCode, bubbles: true }));
+              for (let i = 0; i < keyNames.length; i++) {
+                w.dispatchEvent(new KeyboardEvent('keyup', { key: keyNames[i], code: keyCodes[i], bubbles: true }));
+              }
               clearInterval(timer);
               return;
             }
@@ -148,28 +187,51 @@ async function holdKeyUntil(
             state.error = `Predicate error: ${String(err)}`;
             state.result = d;
             state.done = true;
-            w.dispatchEvent(new KeyboardEvent('keyup', { key: keyName, code: keyCode, bubbles: true }));
+            for (let i = 0; i < keyNames.length; i++) {
+              w.dispatchEvent(new KeyboardEvent('keyup', { key: keyNames[i], code: keyCodes[i], bubbles: true }));
+            }
             clearInterval(timer);
             return;
           }
           if (performance.now() - started > limit) {
-            state.error = `Timed out waiting for held key "${keyName}"`;
+            state.error = `Timed out waiting for held keys "${keyNames.join('+')}"`;
             state.result = d;
             state.done = true;
-            w.dispatchEvent(new KeyboardEvent('keyup', { key: keyName, code: keyCode, bubbles: true }));
+            for (let i = 0; i < keyNames.length; i++) {
+              w.dispatchEvent(new KeyboardEvent('keyup', { key: keyNames[i], code: keyCodes[i], bubbles: true }));
+            }
             clearInterval(timer);
           }
         }, 20);
       },
-      { predSrc: predicate.toString(), timeoutMs, code, keyName: key },
+      { predSrc: predicate.toString(), timeoutMs, keys, codes },
     );
     return await waitHold(page, timeoutMs);
   } finally {
-    await page.keyboard.up(key);
+    for (const key of keys) await page.keyboard.up(key);
     await page.evaluate(() => {
       (window as unknown as { __e2eHold?: unknown }).__e2eHold = undefined;
     }).catch(() => {});
   }
+}
+
+/** Hold keyboard keys that move the agent toward a world-space direction, given the follow camera's yaw. */
+async function holdWorldKeysUntil(
+  page: Page,
+  wx: number,
+  wz: number,
+  predicate: (d: DebugShape) => boolean,
+  timeoutMs = 5000,
+): Promise<DebugShape> {
+  const camYaw = await getCamYaw(page);
+  const local = localForWorld(camYaw, wx, wz);
+  const keys: string[] = [];
+  if (local.dx > 0.38) keys.push('d');
+  else if (local.dx < -0.38) keys.push('a');
+  if (local.dy > 0.38) keys.push('s');
+  else if (local.dy < -0.38) keys.push('w');
+  if (keys.length === 0) keys.push('w');
+  return holdKeysUntil(page, keys, predicate, timeoutMs);
 }
 
 /** Drag the floating touch joystick until the predicate matches, then release it in-page. */
@@ -311,6 +373,238 @@ async function holdJoystickUntil(
   }
 }
 
+/** Drag the touch joystick toward a world-space direction, given the follow camera's yaw. */
+async function holdJoystickWorldUntil(
+  page: Page,
+  wx: number,
+  wz: number,
+  predicate: (d: DebugShape) => boolean,
+  timeoutMs = 8000,
+): Promise<DebugShape> {
+  const camYaw = await getCamYaw(page);
+  const local = localForWorld(camYaw, wx, wz);
+  return holdJoystickUntil(page, local.dx, local.dy, predicate, timeoutMs);
+}
+
+/**
+ * Hold the joystick moving toward a world direction, then press a touch button with a second finger while the
+ * joystick stays held. Returns the final state along with where the second-finger press happened.
+ */
+async function holdJoystickTapButtonUntil(
+  page: Page,
+  wx: number,
+  wz: number,
+  buttonSelector: string,
+  predicate: (d: DebugShape) => boolean,
+  timeoutMs = 9000,
+): Promise<{ state: DebugShape; tapX: number; tapZ: number; tapped: boolean }> {
+  const camYaw = await getCamYaw(page);
+  const local = localForWorld(camYaw, wx, wz);
+  const box = await page.locator('#joystick-base').boundingBox();
+  assert.ok(box && box.width > 40, 'joystick base is rendered');
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  try {
+    await page.evaluate(
+      ({ cx: px, cy: py, dx, dy, predSrc, timeoutMs: limit, buttonSel }) => {
+        const w = window as unknown as {
+          __MPC_DEBUG__?: () => DebugShape;
+          __e2eHold?: { done: boolean; result: DebugShape | null; error: string | null };
+          __e2eMultiTouch?: { tapped: boolean; tapX: number; tapZ: number };
+        };
+        const zone = document.getElementById('joystick-zone')!;
+        const button = document.querySelector(buttonSel) as HTMLElement | null;
+        const pred = (0, eval)(`(${predSrc})`) as (d: DebugShape) => boolean;
+        zone.dispatchEvent(
+          new PointerEvent('pointerdown', {
+            pointerId: 77,
+            pointerType: 'touch',
+            isPrimary: true,
+            bubbles: true,
+            cancelable: true,
+            clientX: px,
+            clientY: py,
+            buttons: 1,
+          }),
+        );
+        zone.dispatchEvent(
+          new PointerEvent('pointermove', {
+            pointerId: 77,
+            pointerType: 'touch',
+            isPrimary: true,
+            bubbles: true,
+            cancelable: true,
+            clientX: px + dx * 44,
+            clientY: py + dy * 44,
+            buttons: 1,
+          }),
+        );
+        const started = performance.now();
+        let startX: number | null = null;
+        let startZ: number | null = null;
+        w.__e2eMultiTouch = { tapped: false, tapX: 0, tapZ: 0 };
+        w.__e2eHold = { done: false, result: null, error: null };
+        const timer = setInterval(() => {
+          const state = w.__e2eHold;
+          if (!state || state.done) {
+            clearInterval(timer);
+            return;
+          }
+          let d: DebugShape | null = null;
+          try {
+            d = w.__MPC_DEBUG__ ? w.__MPC_DEBUG__() : null;
+            if (d && d.self) {
+              if (startX === null || startZ === null) {
+                startX = d.self.x;
+                startZ = d.self.z;
+              }
+              const multi = w.__e2eMultiTouch!;
+              if (!multi.tapped && Math.hypot(d.self.x - startX, d.self.z - startZ) > 0.35 && button) {
+                const rect = button.getBoundingClientRect();
+                const bx = rect.left + rect.width / 2;
+                const by = rect.top + rect.height / 2;
+                button.dispatchEvent(
+                  new PointerEvent('pointerdown', {
+                    pointerId: 79,
+                    pointerType: 'touch',
+                    isPrimary: false,
+                    bubbles: true,
+                    cancelable: true,
+                    clientX: bx,
+                    clientY: by,
+                    buttons: 1,
+                  }),
+                );
+                button.dispatchEvent(
+                  new PointerEvent('pointerup', {
+                    pointerId: 79,
+                    pointerType: 'touch',
+                    isPrimary: false,
+                    bubbles: true,
+                    cancelable: true,
+                    clientX: bx,
+                    clientY: by,
+                    buttons: 0,
+                  }),
+                );
+                multi.tapped = true;
+                multi.tapX = d.self.x;
+                multi.tapZ = d.self.z;
+              }
+              if (multi.tapped && pred(d) && Math.hypot(d.self.x - multi.tapX, d.self.z - multi.tapZ) > 0.35) {
+                state.result = d;
+                state.done = true;
+                zone.dispatchEvent(
+                  new PointerEvent('pointerup', {
+                    pointerId: 77,
+                    pointerType: 'touch',
+                    isPrimary: true,
+                    bubbles: true,
+                    cancelable: true,
+                    clientX: px,
+                    clientY: py,
+                    buttons: 0,
+                  }),
+                );
+                clearInterval(timer);
+                return;
+              }
+            }
+          } catch (err) {
+            state.error = `Predicate error: ${String(err)}`;
+            state.result = d;
+            state.done = true;
+            zone.dispatchEvent(
+              new PointerEvent('pointerup', {
+                pointerId: 77,
+                pointerType: 'touch',
+                isPrimary: true,
+                bubbles: true,
+                cancelable: true,
+                clientX: px,
+                clientY: py,
+                buttons: 0,
+              }),
+            );
+            clearInterval(timer);
+            return;
+          }
+          if (performance.now() - started > limit) {
+            state.error = 'Timed out waiting for multi-touch joystick + button movement';
+            state.result = d;
+            state.done = true;
+            zone.dispatchEvent(
+              new PointerEvent('pointerup', {
+                pointerId: 77,
+                pointerType: 'touch',
+                isPrimary: true,
+                bubbles: true,
+                cancelable: true,
+                clientX: px,
+                clientY: py,
+                buttons: 0,
+              }),
+            );
+            clearInterval(timer);
+          }
+        }, 20);
+      },
+      { cx, cy, dx: local.dx, dy: local.dy, predSrc: predicate.toString(), timeoutMs, buttonSel: buttonSelector },
+    );
+    const state = await waitHold(page, timeoutMs);
+    const multi = await page.evaluate(() => {
+      const w = window as unknown as { __e2eMultiTouch?: { tapped: boolean; tapX: number; tapZ: number } };
+      const value = w.__e2eMultiTouch ?? { tapped: false, tapX: 0, tapZ: 0 };
+      w.__e2eMultiTouch = undefined;
+      return value;
+    });
+    return { state, tapX: multi.tapX, tapZ: multi.tapZ, tapped: multi.tapped };
+  } finally {
+    await page.evaluate(
+      ({ cx: px, cy: py }) => {
+        const zone = document.getElementById('joystick-zone');
+        zone?.dispatchEvent(
+          new PointerEvent('pointerup', {
+            pointerId: 77,
+            pointerType: 'touch',
+            isPrimary: true,
+            bubbles: true,
+            cancelable: true,
+            clientX: px,
+            clientY: py,
+            buttons: 0,
+          }),
+        );
+        (window as unknown as { __e2eHold?: unknown }).__e2eHold = undefined;
+        (window as unknown as { __e2eMultiTouch?: unknown }).__e2eMultiTouch = undefined;
+      },
+      { cx, cy },
+    ).catch(() => {});
+  }
+}
+
+/** Dispatch a touch pointerdown/up directly on a UI control (used for time-critical mobile jail prompts). */
+async function pointerTap(page: Page, selector: string): Promise<{ disabled: boolean; handled: boolean; dir: string | null }> {
+  return page.evaluate((sel) => {
+    const el = document.querySelector(sel) as HTMLButtonElement | null;
+    if (!el) throw new Error(`Missing control: ${sel}`);
+    const r = el.getBoundingClientRect();
+    const base = {
+      pointerId: 88,
+      pointerType: 'touch',
+      isPrimary: true,
+      bubbles: true,
+      cancelable: true,
+      clientX: r.left + r.width / 2,
+      clientY: r.top + r.height / 2,
+    };
+    const down = new PointerEvent('pointerdown', { ...base, buttons: 1 });
+    const handled = !el.dispatchEvent(down);
+    el.dispatchEvent(new PointerEvent('pointerup', { ...base, buttons: 0 }));
+    return { disabled: el.disabled, handled, dir: el.dataset.dir ?? null };
+  }, selector);
+}
+
 let baseUrl = '';
 let closeBrowser: (() => Promise<void>) | null = null;
 
@@ -397,9 +691,11 @@ async function run(): Promise<void> {
     assert.equal(aJoined.lobbyAccess, false);
     assert.equal(aJoined.basement, false);
     assert.equal(aJoined.players.length, 1);
-    assert.equal(aJoined.npcsAlive, 12);
-    assert.equal(aJoined.guards.length, 4);
+    assert.equal(aJoined.area, 'ground');
+    assert.equal(aJoined.npcsAlive, 19);
+    assert.equal(aJoined.guards.length, 7);
     assert.equal(await alice.textContent('#room-code'), 'E2E-LAB');
+    assert.equal(await alice.textContent('#area-name'), 'GROUND FLOOR');
     assert.equal(await alice.textContent('#cash-amount'), '$0');
     assert.equal(await alice.isVisible('#alert-card'), true);
     assert.equal(await alice.isVisible('#minimap'), true);
@@ -423,6 +719,23 @@ async function run(): Promise<void> {
     assert.ok(await alice.evaluate(() => document.querySelectorAll('#labels .label').length > 0), 'world labels are projected');
     console.log(`[e2e] Alice clocked in as wrench: target "${targetName}"`);
 
+    // Third-person follow camera sits behind the agent at shoulder height, not overhead.
+    await alice.waitForTimeout(300);
+    const aCam = await waitDebug(
+      alice,
+      (d) =>
+        !!d.self &&
+        d.camera.z > d.self.z + 0.8 &&
+        d.camera.y > 1.6 &&
+        d.camera.y < 4.0 &&
+        d.camYaw > 2.6 &&
+        d.camYaw < 3.7,
+      8000,
+    );
+    assert.ok(aCam.camera.z > aCam.self!.z + 0.8, `camera starts behind Alice: cam z=${aCam.camera.z}, player z=${aCam.self!.z}`);
+    assert.ok(aCam.camera.y > 1.6 && aCam.camera.y < 4.0, `camera is at shoulder height, not top-down: y=${aCam.camera.y}`);
+    assert.ok(aCam.camYaw > 2.6 && aCam.camYaw < 3.7, `camera faces north from behind Alice: yaw=${aCam.camYaw}`);
+
     // -------------------------------------------------- desktop ID checkpoint
     // Spawn tile is beside the badge kiosk, so E prints the ID.
     await alice.bringToFront();
@@ -437,20 +750,26 @@ async function run(): Promise<void> {
     );
     assert.match((await alice.textContent('#objective-status')) ?? '', /turnstile/i, 'objective updates to scan the badge');
 
-    const aEast = await holdKeyUntil(alice, 'd', (d) => !!d.self && d.self.x > 28.9, 5000);
-    assert.ok(aEast.self!.x > 28.9, `Alice walks east toward the turnstile lane: x=${aEast.self!.x}`);
+    // Hold watchers run inside the page, so predicates use plain numeric thresholds.
+    const aEast = await holdWorldKeysUntil(alice, 1, 0, (d) => !!d.self && d.self.x > 63.65, 8000);
+    assert.ok(aEast.self!.x > GATE_POS.x, `Alice walks east toward the turnstile lane: x=${aEast.self!.x}`);
     // Let the last queued input settle before walking into the barrier.
     await alice.waitForTimeout(500);
-    const aAtGate = await holdKeyUntil(alice, 'w', (d) => !!d.self && d.self.z <= 38.5, 3000);
-    assert.ok(aAtGate.self!.z >= 38.4, `unbadged Alice is stopped by the turnstile barrier: z=${aAtGate.self!.z}`);
+    const aFollow = await waitDebug(alice, (d) => !!d.self && d.camYaw > 0.8 && d.camYaw < 2.2, 2500);
+    assert.ok(
+      aFollow.camera.x < aFollow.self!.x - 0.8,
+      `third-person camera swings behind Alice as she moves east: cam x=${aFollow.camera.x}, player x=${aFollow.self!.x}`,
+    );
+    const aAtGate = await holdWorldKeysUntil(alice, 0, -1, (d) => !!d.self && d.self.z <= 60.55, 8000);
+    assert.ok(aAtGate.self!.z >= LOBBY_GATE_Z + 0.4, `unbadged Alice is stopped by the turnstile barrier: z=${aAtGate.self!.z}`);
     assert.equal(aAtGate.lobbyAccess, false);
     // If a slow headless frame left Alice outside the reader's reach, walk back toward the gate x.
     if (Math.hypot(aAtGate.self!.x - GATE_POS.x, aAtGate.self!.z - GATE_POS.z) > CHECKPOINT_RANGE - 0.15) {
       const pos = await waitDebug(alice, (d) => !!d.self, 1200);
       if (pos.self!.x > GATE_POS.x) {
-        await holdKeyUntil(alice, 'a', (d) => !!d.self && d.self.x < 29.3, 3000);
+        await holdWorldKeysUntil(alice, -1, 0, (d) => !!d.self && d.self.x <= 63.65, 4000);
       } else {
-        await holdKeyUntil(alice, 'd', (d) => !!d.self && d.self.x > 28.1, 3000);
+        await holdWorldKeysUntil(alice, 1, 0, (d) => !!d.self && d.self.x >= 63.55, 4000);
       }
       await alice.waitForTimeout(350);
     }
@@ -463,23 +782,10 @@ async function run(): Promise<void> {
     const aScanned = await waitDebug(alice, (d) => d.lobbyAccess, 4000);
     assert.equal(aScanned.hasId, true);
     assert.match((await alice.textContent('#toast-text')) ?? '', /Badge accepted/i);
-    // Line up with the open lane center (clear of both lobby tables), then walk straight north.
-    for (let i = 0; i < 5; i++) {
-      await alice.waitForTimeout(250);
-      const pos = await waitDebug(alice, (d) => !!d.self, 1200);
-      const x = pos.self!.x;
-      if (x >= 28.9 && x <= 30.2) break;
-      if (x > 30.2) await holdKeyUntil(alice, 'a', (d) => !!d.self && d.self.x < 30.0, 2500);
-      else await holdKeyUntil(alice, 'd', (d) => !!d.self && d.self.x > 29.0, 2500);
-    }
-    await alice.waitForTimeout(300);
-    const aLanePos = await waitDebug(alice, (d) => !!d.self, 1200);
-    assert.ok(
-      aLanePos.self!.x > 28.7 && aLanePos.self!.x < 30.7,
-      `Alice is lined up inside the open gate lane: x=${aLanePos.self!.x}`,
-    );
-    const aEntered = await holdKeyUntil(alice, 'w', (d) => !!d.self && d.self.z < 37.1, 3000);
-    assert.ok(aEntered.self!.z < 37.1, `badged Alice walks into the office: z=${aEntered.self!.z}`);
+    // Walk straight north through the open lane into the office.
+    await alice.waitForTimeout(500);
+    const aEntered = await holdWorldKeysUntil(alice, 0, -1, (d) => !!d.self && d.self.z < 58.5, 6000);
+    assert.ok(aEntered.self!.z < LOBBY_GATE_Z - 1.5, `badged Alice walks into the office: z=${aEntered.self!.z}`);
     console.log(`[e2e] desktop ID flow: printed at kiosk, scanned at turnstile, entered office at (${aEntered.self!.x}, ${aEntered.self!.z})`);
 
     // ------------------------------------------------------- Bob (mobile touch)
@@ -487,7 +793,7 @@ async function run(): Promise<void> {
       viewport: { width: 390, height: 844 },
       hasTouch: true,
       isMobile: true,
-      deviceScaleFactor: 2,
+      deviceScaleFactor: 1,
     });
     contexts.push(bobCtx);
     const bob = await bobCtx.newPage();
@@ -535,41 +841,69 @@ async function run(): Promise<void> {
 
     // ------------------------------------------- Bob mobile joystick + ID flow
     const bobStart = bJoined.self!;
-    // Bob may spawn at either free lobby tile. Move him across the lobby with the joystick,
-    // whichever side he starts on, and check that Alice sees it.
-    if (bobStart.x < 28) {
-      const east = await holdJoystickUntil(bob, 1, 0, (d) => !!d.self && d.self.x > 28.5, 7000);
+    // Bob lands on the east tile, or back on the first spawn tile if Alice already walked away.
+    // Either way, prove a 4+ unit multi-touch sprint walk, then finish beside the kiosk.
+    let bobWalked: DebugShape;
+    if (bobStart.x > KIOSK_POS.x + 3) {
+      const west = await holdJoystickTapButtonUntil(bob, -1, 0, '#touch-sprint-btn', (d) => !!d.self && d.self.x < 55.8, 15000);
+      assert.equal(west.tapped, true, 'SPRINT was tapped with a second finger while the joystick stayed held');
+      const movedAfterTap = Math.hypot(west.state.self!.x - west.tapX, west.state.self!.z - west.tapZ);
+      assert.ok(movedAfterTap > 0.35, `Bob keeps moving after the second-finger tap: ${movedAfterTap.toFixed(2)} units`);
+      assert.equal(
+        await bob.evaluate(() => document.getElementById('touch-sprint-btn')?.classList.contains('active') ?? false),
+        true,
+        'SPRINT toggled while the joystick was still held',
+      );
+      await bob.tap('#touch-sprint-btn');
+      await bob.waitForFunction(() => !document.getElementById('touch-sprint-btn')?.classList.contains('active'), null, { timeout: 1500 });
       await bob.waitForTimeout(450);
-      assert.ok(east.self!.x > bobStart.x + 4, `joystick drives Bob east: ${bobStart.x} -> ${east.self!.x}`);
+      assert.ok(west.state.self!.x < bobStart.x - 4, `joystick drives Bob west: ${bobStart.x} -> ${west.state.self!.x}`);
+      bobWalked = await waitDebug(bob, (d) => !!d.self, 1500);
     } else {
-      const west = await holdJoystickUntil(bob, -1, 0, (d) => !!d.self && d.self.x < 26.5, 8000);
+      const east = await holdJoystickTapButtonUntil(bob, 1, 0, '#touch-sprint-btn', (d) => !!d.self && d.self.x > 61.5, 15000);
+      assert.equal(east.tapped, true, 'SPRINT was tapped with a second finger while the joystick stayed held');
+      const movedAfterTap = Math.hypot(east.state.self!.x - east.tapX, east.state.self!.z - east.tapZ);
+      assert.ok(movedAfterTap > 0.35, `Bob keeps moving after the second-finger tap: ${movedAfterTap.toFixed(2)} units`);
+      assert.equal(
+        await bob.evaluate(() => document.getElementById('touch-sprint-btn')?.classList.contains('active') ?? false),
+        true,
+        'SPRINT toggled while the joystick was still held',
+      );
+      await bob.tap('#touch-sprint-btn');
+      await bob.waitForFunction(() => !document.getElementById('touch-sprint-btn')?.classList.contains('active'), null, { timeout: 1500 });
       await bob.waitForTimeout(450);
-      assert.ok(west.self!.x < bobStart.x - 4, `joystick drives Bob west: ${bobStart.x} -> ${west.self!.x}`);
+      assert.ok(east.state.self!.x > bobStart.x + 4, `joystick drives Bob east: ${bobStart.x} -> ${east.state.self!.x}`);
+      const bobEastX = (await waitDebug(bob, (d) => !!d.self, 1500)).self!.x;
+      await waitDebug(
+        alice,
+        (d) => {
+          const b = d.players.find((p) => p.name === 'Bob');
+          return !!b && Math.abs(b.x - bobEastX) < 1.6 && Math.abs(b.x - bobStart.x) > 3.5;
+        },
+        6000,
+      );
+      await holdJoystickWorldUntil(bob, -1, 0, (d) => !!d.self && d.self.x < 55.8, 10000);
+      await bob.waitForTimeout(500);
+      bobWalked = await waitDebug(bob, (d) => !!d.self, 1500);
     }
     const bobMoved = await waitDebug(bob, (d) => !!d.self, 1500);
     const bobFinalX = bobMoved.self!.x;
-    assert.ok(Math.abs(bobFinalX - bobStart.x) > 4, `touch joystick moved Bob: ${bobStart.x} -> ${bobFinalX}`);
     const aliceSeesBobMove = await waitDebug(
       alice,
       (d) => {
         const b = d.players.find((p) => p.name === 'Bob');
-        return !!b && Math.abs(b.x - bobFinalX) < 1.6 && Math.abs(b.x - bobStart.x) > 3.5;
+        return !!b && Math.abs(b.x - bobFinalX) < 1.6;
       },
-      5000,
+      6000,
     );
     const bobOnAlice = aliceSeesBobMove.players.find((p) => p.name === 'Bob')!;
     assert.ok(Math.abs(bobOnAlice.x - bobFinalX) < 1.6, `desktop sees mobile movement: desktop x=${bobOnAlice.x}, mobile x=${bobFinalX}`);
+    assert.ok(Math.abs(bobWalked.self!.x - bobFinalX) < 1.5, 'joystick watcher and debug agree on Bob position');
     console.log(`[e2e] mobile joystick moved Bob ${bobStart.x} -> ${bobFinalX}; Alice sees x=${bobOnAlice.x}`);
 
-    // Bring Bob back beside the badge kiosk if he is out east in the lobby.
-    if (bobFinalX > 26.0) {
-      await holdJoystickUntil(bob, -1, 0, (d) => !!d.self && d.self.x < 24.9, 6000);
-      await bob.waitForTimeout(500);
-    }
+    // Bob finishes beside the badge kiosk; tap ACT to print the ID.
     const bAtKiosk = await waitDebug(bob, (d) => !!d.self, 1500);
-    assert.ok(bAtKiosk.self!.x > 22.2 && bAtKiosk.self!.x < 26.8, `Bob settles beside the badge kiosk: x=${bAtKiosk.self!.x}`);
-
-    // Tap ACT to print the ID.
+    assert.ok(Math.abs(bAtKiosk.self!.x - KIOSK_POS.x) < 2.0, `Bob settles beside the badge kiosk: x=${bAtKiosk.self!.x}`);
     await bob.waitForSelector('#touch-action-btn:not([disabled])', { timeout: 6000 });
     assert.match((await bob.textContent('#touch-action-sub')) ?? '', /PRINT ID/i, 'touch action button reflects the kiosk action');
     await bob.tap('#touch-action-btn');
@@ -578,17 +912,17 @@ async function run(): Promise<void> {
     assert.equal(bId.basement, false);
 
     // Move east into the lane, bump the barrier, then tap SCAN ID.
-    await holdJoystickUntil(bob, 1, 0, (d) => !!d.self && d.self.x > 28.7, 6000);
+    await holdJoystickWorldUntil(bob, 1, 0, (d) => !!d.self && d.self.x > 63.55, 12000);
     await bob.waitForTimeout(500);
-    const bBarrier = await holdJoystickUntil(bob, 0, -1, (d) => !!d.self && d.self.z <= 38.5, 4000);
-    assert.ok(bBarrier.self!.z >= 38.4, `mobile agent is stopped by the turnstile barrier: z=${bBarrier.self!.z}`);
+    const bBarrier = await holdJoystickWorldUntil(bob, 0, -1, (d) => !!d.self && d.self.z <= 60.55, 8000);
+    assert.ok(bBarrier.self!.z >= LOBBY_GATE_Z + 0.4, `mobile agent is stopped by the turnstile barrier: z=${bBarrier.self!.z}`);
     assert.equal(bBarrier.lobbyAccess, false);
     if (Math.hypot(bBarrier.self!.x - GATE_POS.x, bBarrier.self!.z - GATE_POS.z) > CHECKPOINT_RANGE - 0.15) {
       const pos = await waitDebug(bob, (d) => !!d.self, 1200);
       if (pos.self!.x > GATE_POS.x) {
-        await holdJoystickUntil(bob, -1, 0, (d) => !!d.self && d.self.x < 29.3, 3000);
+        await holdJoystickWorldUntil(bob, -1, 0, (d) => !!d.self && d.self.x <= 63.65, 4000);
       } else {
-        await holdJoystickUntil(bob, 1, 0, (d) => !!d.self && d.self.x > 28.1, 3000);
+        await holdJoystickWorldUntil(bob, 1, 0, (d) => !!d.self && d.self.x >= 63.55, 4000);
       }
       await bob.waitForTimeout(350);
     }
@@ -596,47 +930,25 @@ async function run(): Promise<void> {
     await bob.tap('#touch-action-btn');
     const bScan = await waitDebug(bob, (d) => d.lobbyAccess, 4000);
     assert.equal(bScan.hasId, true);
-    // Line Bob up with the open lane center, then walk straight north with the joystick.
-    for (let i = 0; i < 5; i++) {
-      await bob.waitForTimeout(250);
-      const pos = await waitDebug(bob, (d) => !!d.self, 1200);
-      const x = pos.self!.x;
-      if (x >= 28.9 && x <= 30.2) break;
-      if (x > 30.2) await holdJoystickUntil(bob, -1, 0, (d) => !!d.self && d.self.x < 30.0, 3000);
-      else await holdJoystickUntil(bob, 1, 0, (d) => !!d.self && d.self.x > 29.0, 3000);
-    }
-    await bob.waitForTimeout(300);
-    const bLanePos = await waitDebug(bob, (d) => !!d.self, 1200);
-    assert.ok(
-      bLanePos.self!.x > 28.7 && bLanePos.self!.x < 30.7,
-      `mobile agent is lined up inside the open gate lane: x=${bLanePos.self!.x}`,
-    );
-    const bEntered = await holdJoystickUntil(bob, 0, -1, (d) => !!d.self && d.self.z < 37.2, 4000);
-    assert.ok(bEntered.self!.z < 37.2, `mobile agent walks through the open turnstile: z=${bEntered.self!.z}`);
+    // Walk straight north through the open lane with the joystick.
+    await bob.waitForTimeout(500);
+    const bEntered = await holdJoystickWorldUntil(bob, 0, -1, (d) => !!d.self && d.self.z < 58.5, 8000);
+    assert.ok(bEntered.self!.z < LOBBY_GATE_Z - 1.5, `mobile agent walks through the open turnstile: z=${bEntered.self!.z}`);
     console.log(`[e2e] mobile ID flow: kiosk tap, lane walk, barrier scan; Bob entered office at (${bEntered.self!.x}, ${bEntered.self!.z})`);
 
-    // -------------------------------------------------- mobile phone stash
-    await bob.tap('#touch-phone-btn');
-    await waitDebug(bob, (d) => d.stashMs > 0, 2500);
-    const bStashed = await waitDebug(bob, (d) => d.phoneStashed, 4000);
-    assert.equal(bStashed.phoneUsed, false);
-    await bob.waitForFunction(
-      () => /HIDDEN/i.test(document.getElementById('touch-phone-btn')?.textContent ?? ''),
-      null,
-      { timeout: 3000 },
-    );
-    assert.equal(await bob.isDisabled('#touch-phone-btn'), true, 'phone button disables once the burner is hidden');
-    assert.match((await bob.textContent('#touch-phone-btn')) ?? '', /HIDDEN/i);
-    console.log('[e2e] Bob hid the burner phone using the touch button');
+    // The pre-catch office phone button is gone; hiding happens only during the lockup escort.
+    assert.equal(await bob.locator('#touch-phone-btn').count(), 0, 'no pre-catch phone button on mobile');
+    assert.equal(await bob.isDisabled('#phone-btn'), true, 'HUD phone chip button is a disabled status display, not a stash button');
 
     // ---------------------------------------------- Alice keyboard move sync
     const aNow = await waitDebug(alice, (d) => !!d.self, 3000);
     await alice.evaluate((z) => {
       (window as unknown as { __e2eBaseZ?: number }).__e2eBaseZ = z;
     }, aNow.self!.z);
-    const aMoved = await holdKeyUntil(
+    const aMoved = await holdWorldKeysUntil(
       alice,
-      'w',
+      0,
+      -1,
       (d) => !!d.self && d.self.z < (globalThis as unknown as { __e2eBaseZ?: number }).__e2eBaseZ! - 0.7,
       3000,
     );
@@ -650,9 +962,105 @@ async function run(): Promise<void> {
       4000,
     );
     const aliceOnBob = bobSeesAlice.players.find((p) => p.name === 'Alice')!;
-    assert.ok(Math.abs(aliceOnBob.x - aMoved.self!.x) < 1.4, 'mobile sees desktop agent at roughly the same x');
-    assert.ok(Math.abs(aliceOnBob.z - aMoved.self!.z) < 1.4, 'mobile sees desktop agent at roughly the same z');
+    assert.ok(Math.abs(aliceOnBob.x - aMoved.self!.x) < 1.4, `mobile sees desktop agent at roughly the same x: mobile=${aliceOnBob.x}, desktop=${aMoved.self!.x}`);
+    assert.ok(Math.abs(aliceOnBob.z - aMoved.self!.z) < 1.4, `mobile sees desktop agent at roughly the same z: mobile=${aliceOnBob.z}, desktop=${aMoved.self!.z}, base=${aNow.self!.z}`);
     console.log(`[e2e] desktop movement synced to mobile: Alice z ${aNow.self!.z} -> ${aMoved.self!.z}, Bob sees z=${aliceOnBob.z}`);
+
+    // ----------------------------------------- floors + grounds in the browser
+    interface SimPlayer {
+      name: string;
+      x: number;
+      z: number;
+      area: AreaId;
+      graceUntil: number;
+      lockupUntil: number;
+      input: { dx: number; dz: number; crouch: boolean; sprint: boolean };
+    }
+    interface SimGuard {
+      state: string;
+      chaseId: string | null;
+      suspicion: Map<string, number>;
+    }
+    type TestRoom = {
+      time: number;
+      players: Map<string, SimPlayer>;
+      guards: Map<string, SimGuard>;
+      catchPlayer: (p: unknown, g: unknown) => void;
+    };
+    const room = server.rooms.get('E2E-LAB') as unknown as TestRoom;
+    assert.ok(room, 'shared room exists on the server');
+    const playerByName = (name: string) => [...room.players.values()].find((p) => p.name === name)!;
+    const calmGuards = (): void => {
+      for (const g of room.guards.values()) {
+        g.state = 'patrol';
+        g.chaseId = null;
+        g.suspicion.clear();
+      }
+    };
+    const zeroInput = { dx: 0, dz: 0, crouch: false, sprint: false };
+    const aliceSim = playerByName('Alice');
+
+    // Ride the lobby elevator up to Floor 2 and back down with E.
+    calmGuards();
+    const upTo2 = travelPointNear('ground', 51, 63)!;
+    assert.equal(upTo2.destArea, 'floor2');
+    aliceSim.area = 'ground';
+    aliceSim.x = upTo2.x;
+    aliceSim.z = upTo2.z;
+    aliceSim.input = { ...zeroInput };
+    aliceSim.graceUntil = room.time + 20000;
+    await alice.bringToFront();
+    await waitDebug(
+      alice,
+      (d) => !!d.self && d.area === 'ground' && Math.hypot(d.self.x - upTo2.x, d.self.z - upTo2.z) < 0.5,
+      5000,
+    );
+    await alice.keyboard.press('e');
+    const aFloor2 = await waitDebug(alice, (d) => d.area === 'floor2' && d.self?.area === 'floor2', 7000);
+    await alice.waitForTimeout(350);
+    const aFloor2Rendered = await waitDebug(alice, (d) => d.area === 'floor2' && d.render.triangles > 400, 5000);
+    assert.equal(await alice.textContent('#area-name'), 'FLOOR 2');
+    assert.ok(aFloor2.npcsAliveOnArea > 0, 'Floor 2 coworkers are rendered upstairs');
+    assert.ok(aFloor2Rendered.guards.some((g) => g.area === 'floor2'), 'Vera patrols Floor 2');
+    assert.ok(aFloor2Rendered.self && Math.hypot(aFloor2Rendered.self.x - 33, aFloor2Rendered.self.z - 45) < 0.8, 'landing is in the Floor 2 foyer');
+    calmGuards();
+    aliceSim.graceUntil = room.time + 20000;
+    await alice.keyboard.press('e');
+    const aBackDown = await waitDebug(
+      alice,
+      (d) => d.area === 'ground' && d.self?.area === 'ground' && Math.hypot(d.self.x - 53, d.self.z - 63) < 0.8,
+      7000,
+    );
+    assert.equal(await alice.textContent('#area-name'), 'GROUND FLOOR');
+    assert.ok(aBackDown.npcsAliveOnArea > 0);
+    console.log('[e2e] elevator travel: ground lobby -> Floor 2 -> ground lobby');
+
+    // Walk out the front entrance to the plaza, then verify the rear loading lane renders too.
+    calmGuards();
+    aliceSim.area = 'ground';
+    aliceSim.x = FRONT_DOOR.x;
+    aliceSim.z = 69;
+    aliceSim.input = { ...zeroInput };
+    aliceSim.graceUntil = room.time + 30000;
+    await waitDebug(alice, (d) => !!d.self && d.area === 'ground' && Math.hypot(d.self.x - FRONT_DOOR.x, d.self.z - 69) < 0.5, 5000);
+    await alice.bringToFront();
+    const aOutside = await holdWorldKeysUntil(alice, 0, 1, (d) => !!d.self && d.self.z > 73.5, 8000);
+    assert.equal(aOutside.area, 'ground');
+    assert.equal(aOutside.self!.area, 'ground');
+    assert.ok(aOutside.self!.z > FRONT_DOOR.outsideZ, `Alice walks out onto the front plaza: z=${aOutside.self!.z}`);
+    assert.equal(await alice.textContent('#area-name'), 'GROUND FLOOR');
+    calmGuards();
+    aliceSim.x = 41;
+    aliceSim.z = 11;
+    aliceSim.input = { ...zeroInput };
+    aliceSim.graceUntil = room.time + 30000;
+    const aBackLot = await waitDebug(
+      alice,
+      (d) => !!d.self && Math.hypot(d.self.x - 41, d.self.z - 11) < 0.8 && d.area === 'ground' && d.render.triangles > 400,
+      6000,
+    );
+    assert.ok(aBackLot.self!.z < FRONT_DOOR.z, 'back lot sits behind the building');
+    console.log(`[e2e] exterior walkable: front plaza z=${aOutside.self!.z}; back service lane renders at (${aBackLot.self!.x}, ${aBackLot.self!.z})`);
 
     // ------------------------------------------------- desktop E interaction
     await alice.bringToFront();
@@ -686,75 +1094,116 @@ async function run(): Promise<void> {
     console.log('[e2e] dossier modal works on desktop and mobile');
 
     // ------------------------------------------ jail + basement escape flows
-    type TestRoom = {
-      players: Map<string, { name: string }>;
-      guards: Map<string, unknown>;
-      catchPlayer: (p: unknown, g: unknown) => void;
-    };
-    const room = server.rooms.get('E2E-LAB') as unknown as TestRoom;
     assert.ok(room, 'shared room exists on the server');
-    const playerByName = (name: string) => [...room.players.values()].find((p) => p.name === name)!;
 
-    // Alice: caught -> lockup -> steal key -> cell -> key unlock.
+    // Alice: caught -> lockup -> steal key + ignore phone pattern -> cell -> key unlock with an ACT NATURAL check.
     await alice.bringToFront();
     room.catchPlayer(playerByName('Alice'), room.guards.get('dwayne'));
-    const aLockup = await waitDebug(alice, (d) => d.jail?.phase === 'lockup' && d.basement && d.jailOpen, 5000);
-    assert.equal(aLockup.hudHidden, true, 'office HUD hides while in the basement cell');
-    assert.equal(aLockup.self?.jailed, true);
+    const aLockup = await waitDebug(alice, (d) => d.jail?.phase === 'lockup' && d.basement, 5000);
+    assert.equal(aLockup.jail?.phoneHideStatus, 'pending', 'lockup starts the phone-hide pattern');
+    assert.equal(aLockup.jail?.phonePattern.length, 3, 'desktop lockup shows the three-step phone pattern');
+    // Press E immediately for the key grab (same action as the button), before the short key window can tick away.
+    await alice.keyboard.press('e');
+    const aKey = await waitDebug(alice, (d) => d.jail?.phase === 'lockup' && d.jail?.hasKey === true, 2500);
+    assert.equal(aKey.basement, true);
+    await alice.waitForSelector('#jail-overlay:not(.hidden)', { timeout: 8000 });
+    const aLockupUi = await waitDebug(alice, (d) => d.jailOpen && d.hudHidden && d.self?.jailed === true, 3000);
+    assert.equal(aLockupUi.hudHidden, true, 'office HUD hides while in the basement cell');
+    assert.equal(aLockupUi.self?.jailed, true);
     assert.equal(await alice.isVisible('#jail-overlay'), true);
     assert.equal(await alice.isVisible('#jail-lockup'), true);
-    await alice.click('#jail-grab-btn');
-    const aKey = await waitDebug(alice, (d) => d.jail?.phase === 'lockup' && (d.jail as unknown as { hasKey: boolean }).hasKey === true, 2500);
-    assert.equal(aKey.basement, true);
     await alice.waitForSelector('#jail-grab-btn:disabled', { timeout: 3000 });
     assert.equal(await alice.isDisabled('#jail-grab-btn'), true, 'grab button disables after lifting the key');
-    const aCell = await waitDebug(alice, (d) => d.jail?.phase === 'cell', 5000);
+    const aCell = await waitDebug(alice, (d) => d.jail?.phase === 'cell', 8000);
     assert.equal(aCell.jail?.action, null);
+    assert.equal(aCell.phoneTaken, true, 'ignoring the pattern during lockup means Big Tony takes the burner');
+    assert.equal(aCell.phoneStashed, false);
     await alice.waitForSelector('#jail-cell:not(.hidden)', { timeout: 5000 });
     await alice.waitForSelector('#jail-key-btn:not([disabled])', { timeout: 5000 });
     assert.equal(await alice.isVisible('#jail-cell'), true);
     assert.equal(await alice.isDisabled('#jail-key-btn'), false, 'stolen key route is available');
-    assert.equal(await alice.isDisabled('#jail-phone-btn'), true, 'phone route is locked without a hidden burner');
+    assert.equal(await alice.isDisabled('#jail-phone-btn'), true, 'phone route is locked after Tony confiscated the burner');
+    assert.match((await alice.textContent('#jail-phone-sub')) ?? '', /confiscat/i, 'cell explains the burner was confiscated');
     await alice.click('#jail-key-btn');
     const aEscaping = await waitDebug(alice, (d) => d.jail?.phase === 'cell' && d.jail?.action === 'key', 2500);
     assert.equal(aEscaping.basement, true);
     await alice.waitForSelector('#jail-escaping:not(.hidden)', { timeout: 3000 });
     assert.equal(await alice.isVisible('#jail-escaping'), true);
-    const aOut = await waitDebug(alice, (d) => d.jail?.phase === 'none' && !d.basement && !d.jailOpen, 5000);
+    // Working the key makes noise -> Big Tony stares -> click ACT NATURAL to keep the escape alive.
+    const aCheck = await waitDebug(alice, (d) => d.jail?.phase === 'cell' && d.jail?.checkActive === true, 4000);
+    assert.equal(aCheck.jail?.checkKind, 'key', 'Big Tony checks on the jingling key');
+    await alice.waitForSelector('#jail-check:not(.hidden)', { timeout: 2000 });
+    assert.equal(await alice.isVisible('#jail-check'), true, 'desktop check prompt is visible');
+    assert.equal(await alice.isVisible('#tony-meter'), true, 'suspicion meter is visible in the cell');
+    await alice.keyboard.press('e');
+    const aCalm = await waitDebug(alice, (d) => d.jail?.phase === 'cell' && d.jail?.checkActive === false, 2500);
+    assert.equal(aCalm.jail?.checkActive, false, 'ACT NATURAL clears Big Tony check');
+    const aOut = await waitDebug(alice, (d) => d.jail?.phase === 'none' && !d.basement && !d.jailOpen, 6000);
     assert.ok(Math.hypot(aOut.self!.x - ESCAPE_POINT.x, aOut.self!.z - ESCAPE_POINT.z) < 0.6, 'key escape returns Alice to the office floor');
     assert.equal(aOut.hudHidden, false, 'office HUD returns after escaping');
     await alice.waitForSelector('#jail-overlay.hidden', { state: 'attached', timeout: 3000 });
     assert.equal(await alice.isVisible('#jail-overlay'), false);
-    console.log(`[e2e] desktop jail flow: lockup grab key -> cell -> key unlock -> escaped to (${aOut.self!.x}, ${aOut.self!.z})`);
+    console.log(`[e2e] desktop jail flow: lockup grab key (phone confiscated) -> cell -> ACT NATURAL -> key unlock -> escaped to (${aOut.self!.x}, ${aOut.self!.z})`);
 
-    // Bob (mobile): caught -> no key -> call fixer with the phone he hid.
+    // Bob (mobile): caught -> match the phone-hide pattern -> cell -> call fixer -> ACT NATURAL.
     await bob.bringToFront();
-    room.catchPlayer(playerByName('Bob'), room.guards.get('tony'));
-    const bLockup = await waitDebug(bob, (d) => d.jail?.phase === 'lockup' && d.basement && d.jailOpen, 5000);
-    assert.equal(bLockup.touchControlsHidden, true, 'touch controls hide while jailed');
-    await bob.waitForSelector('#jail-overlay:not(.hidden)', { timeout: 3000 });
-    assert.equal(await bob.isVisible('#jail-overlay'), true);
+    const bobSim = playerByName('Bob');
+    room.catchPlayer(bobSim, room.guards.get('tony'));
+    // React on server state immediately; basement DOM frames can be slow in headless software WebGL,
+    // so stretch the lockup window until the pattern is entered, then let booking happen promptly.
+    bobSim.lockupUntil = room.time + 12000;
+    const bLockup = await waitDebug(bob, (d) => d.jail?.phase === 'lockup' && d.basement, 9000);
     assert.ok((bLockup.lastBark ?? '').length > 0, 'Big Tony barks on the way down');
+    assert.equal(bLockup.jail?.phoneHideStatus, 'pending');
+    const pattern = bLockup.jail?.phonePattern ?? [];
+    assert.equal(pattern.length, 3, 'mobile lockup shows a three-step phone hiding pattern');
+    for (const dir of pattern) {
+      const tap = await pointerTap(bob, `.jail-dir-btn[data-dir="${dir}"]`);
+      assert.equal(tap.handled, true, `touch pattern button ${dir} responds to pointerdown`);
+      assert.equal(tap.disabled, false, `touch pattern button ${dir} is enabled`);
+    }
+    const bHidden = await waitDebug(bob, (d) => d.jail?.phase === 'lockup' && d.jail?.phoneHideStatus === 'hidden' && d.phoneStashed, 2500);
+    assert.equal(bHidden.phoneTaken, false, 'correct pattern hides the burner from Big Tony');
+    bobSim.lockupUntil = Math.min(bobSim.lockupUntil, room.time + 700);
+    await bob.waitForSelector('#jail-overlay:not(.hidden)', { timeout: 15000 });
+    const bUi = await waitDebug(bob, (d) => d.jailOpen && d.touchControlsHidden, 10000);
+    assert.equal(bUi.touchControlsHidden, true, 'touch controls hide while jailed');
+    assert.equal(await bob.isVisible('#jail-overlay'), true);
     const jailBox = await bob.locator('.jail-panel').boundingBox();
     assert.ok(jailBox && jailBox.x >= 0 && jailBox.x + jailBox.width <= 390 && jailBox.y + jailBox.height <= 844, `mobile jail panel fits the viewport: ${JSON.stringify(jailBox)}`);
-    const bCell = await waitDebug(bob, (d) => d.jail?.phase === 'cell', 5000);
+    if (bUi.jail?.phase === 'lockup') {
+      await bob.waitForFunction(() => /HIDDEN/i.test(document.getElementById('jail-phone-state')?.textContent ?? ''), null, { timeout: 3000, polling: 50 });
+    }
+    const bCell = await waitDebug(bob, (d) => d.jail?.phase === 'cell', 8000);
     assert.equal(bCell.jail?.action, null);
-    await bob.waitForSelector('#jail-cell:not(.hidden)', { timeout: 5000 });
-    await bob.waitForSelector('#jail-phone-btn:not([disabled])', { timeout: 5000 });
+    assert.equal(bCell.phoneStashed, true, 'hidden burner survives the escort');
+    assert.equal(bCell.phoneTaken, false);
+    await bob.waitForSelector('#jail-cell:not(.hidden)', { timeout: 10000 });
+    await bob.waitForSelector('#jail-phone-btn:not([disabled])', { timeout: 10000 });
     assert.equal(await bob.isDisabled('#jail-duct-btn'), false, 'duct is always available');
     assert.equal(await bob.isDisabled('#jail-key-btn'), true, 'no key since Bob did not grab during lockup');
     assert.equal(await bob.isDisabled('#jail-phone-btn'), false, 'hidden burner unlocks the phone escape');
-    await bob.tap('#jail-phone-btn');
+    await pointerTap(bob, '#jail-phone-btn');
     const bEscaping = await waitDebug(bob, (d) => d.jail?.phase === 'cell' && d.jail?.action === 'phone', 2500);
     assert.equal(bEscaping.basement, true);
-    await bob.waitForSelector('#jail-escaping:not(.hidden)', { timeout: 3000 });
-    const bOut = await waitDebug(bob, (d) => d.jail?.phase === 'none' && !d.basement && !d.jailOpen && d.phoneUsed, 6000);
+    await bob.waitForSelector('#jail-escaping:not(.hidden)', { timeout: 10000 });
+    // Calling the fixer makes Big Tony look; tap ACT NATURAL on touch before the escape cancels.
+    const bCheck = await waitDebug(bob, (d) => d.jail?.phase === 'cell' && d.jail?.checkActive === true, 6000);
+    assert.equal(bCheck.jail?.checkKind, 'listen', 'Big Tony checks on the phone call');
+    await bob.waitForSelector('#jail-check:not(.hidden)', { timeout: 2000 });
+    assert.equal(await bob.isVisible('#jail-check'), true, 'mobile check prompt is visible');
+    assert.equal(await bob.isVisible('#tony-meter'), true, 'mobile suspicion meter is visible');
+    await pointerTap(bob, '#jail-cool-btn');
+    const bCalm = await waitDebug(bob, (d) => d.jail?.phase === 'cell' && d.jail?.checkActive === false, 2500);
+    assert.equal(bCalm.jail?.checkActive, false, 'touch ACT NATURAL clears Big Tony check');
+    const bOut = await waitDebug(bob, (d) => d.jail?.phase === 'none' && !d.basement && !d.jailOpen && d.phoneUsed, 7000);
     assert.equal(bOut.phoneStashed, false, 'burner is consumed by the fixer call');
+    assert.equal(bOut.phoneTaken, false, 'burner was hidden from Tony, then spent on the call');
     assert.ok(Math.hypot(bOut.self!.x - ESCAPE_POINT.x, bOut.self!.z - ESCAPE_POINT.z) < 0.6, 'phone escape returns Bob to the office floor');
-    await bob.waitForSelector('#jail-overlay.hidden', { state: 'attached', timeout: 3000 });
+    await bob.waitForSelector('#jail-overlay.hidden', { state: 'attached', timeout: 10000 });
     assert.equal(await bob.isVisible('#jail-overlay'), false);
-    await waitDebug(bob, (d) => !d.touchControlsHidden, 4000);
-    console.log(`[e2e] mobile jail flow: lockup -> cell -> hidden phone call -> escaped to (${bOut.self!.x}, ${bOut.self!.z})`);
+    await waitDebug(bob, (d) => !d.touchControlsHidden, 8000);
+    console.log(`[e2e] mobile jail flow: lockup pattern -> cell -> phone call -> ACT NATURAL -> escaped to (${bOut.self!.x}, ${bOut.self!.z})`);
 
     // --------------------------------------------- shared room leave + health
     await bobCtx.close();
@@ -771,7 +1220,7 @@ async function run(): Promise<void> {
     assert.equal(health.rooms, 0);
 
     assert.deepEqual(errors, [], `browser errors:\n${errors.join('\n')}`);
-    console.log('[e2e] PASS — desktop + mobile shared lobby, ID gate, touch controls, phone stash, dossier, no console errors');
+    console.log('[e2e] PASS — third-person camera, multi-touch, ID gate, elevator floors, exterior grounds, lockup phone pattern, Big Tony checks, dossier, no console errors');
   } finally {
     for (const ctx of contexts) {
       try {

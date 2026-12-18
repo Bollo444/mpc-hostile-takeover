@@ -1,5 +1,16 @@
 import { DETECTION, type GuardState } from '../../shared/contracts';
-import { MAP_H, MAP_W, TILE, charAt } from '../../shared/map';
+import {
+  EXTRACT_CENTER,
+  FRONT_DOOR,
+  TILE,
+  TRAVEL_POINTS,
+  areaDef,
+  charAt,
+  isExteriorCell,
+  zoneAtTile,
+  type AreaId,
+  type ZoneId,
+} from '../../shared/map';
 
 export interface MinimapPlayer {
   x: number;
@@ -11,6 +22,7 @@ export interface MinimapPlayer {
 }
 
 export interface MinimapData {
+  area: AreaId;
   players: MinimapPlayer[];
   npcs: Array<{ id: string; x: number; z: number; alive: boolean }>;
   guards: Array<{ x: number; z: number; yaw: number; state: GuardState }>;
@@ -19,65 +31,99 @@ export interface MinimapData {
   time: number;
 }
 
-const MINI_FLOOR: Record<string, string> = {
+const MINI_FLOOR: Record<ZoneId, string> = {
   break: '#ffd0b8',
+  break3: '#ffd8c4',
   server: '#bdeee3',
+  rnd: '#bfe9ff',
   exec: '#e3d2ff',
+  exec3: '#e8d9ff',
+  'north-corridor': '#dcefe8',
   corridor: '#d8f1e5',
+  hallway: '#d9ecf4',
   pit: '#ffe2ad',
+  bullpen: '#ffe5b8',
   boardroom: '#c5e2ff',
+  skyboard: '#cfe4ff',
+  compliance: '#f4dccf',
+  finance: '#dbe2ff',
+  legal: '#e9dcc6',
+  conference: '#d5e9dc',
+  marketing: '#ffd6e4',
+  lounge: '#e6e0ff',
+  studio: '#d5eef7',
+  atrium: '#d6f5df',
+  skylounge: '#d9e7ff',
+  foyer: '#fbf0d9',
+  archive: '#ecd9bc',
+  vault: '#e5d6bd',
   records: '#ecd9bc',
   lobby: '#fbf0d9',
   security: '#cfd7ea',
+  parking: '#6f6887',
+  street: '#5f5878',
+  plaza: '#eedcc8',
+  sidewalk: '#d1c6d8',
+  loading: '#b9b2c9',
+  garden: '#9ada83',
+  grounds: '#9ada83',
+  backalley: '#a9a2b8',
+  sidepath: '#c8c2d6',
 };
 
-function zoneAt(col: number, row: number): string {
-  if (row <= 5) return col <= 9 ? 'break' : col <= 19 ? 'server' : 'exec';
-  if (row <= 8) return 'corridor';
-  if (row <= 14) return col <= 17 ? 'pit' : 'boardroom';
-  return col <= 9 ? 'records' : col <= 19 ? 'lobby' : 'security';
-}
-
-/** Fast 2D overview of the floor: walls, cover, guards + cones, NPCs, target, and agents. */
+/** Fast 2D overview of the current floor: walls, cover, guards + cones, NPCs, target, and agents. */
 export class Minimap {
   private readonly ctx: CanvasRenderingContext2D;
-  private readonly base: HTMLCanvasElement;
+  private readonly bases = new Map<AreaId, HTMLCanvasElement>();
+  private readonly dpr: number;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    this.canvas.width = Math.round(192 * dpr);
-    this.canvas.height = Math.round(132 * dpr);
+    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.canvas.width = Math.round(192 * this.dpr);
+    this.canvas.height = Math.round(132 * this.dpr);
     this.ctx = this.canvas.getContext('2d')!;
-    this.base = document.createElement('canvas');
-    this.base.width = this.canvas.width;
-    this.base.height = this.canvas.height;
-    this.drawBase();
   }
 
-  private drawBase(): void {
-    const ctx = this.base.getContext('2d')!;
-    ctx.setTransform(this.base.width / MAP_W, 0, 0, this.base.height / MAP_H, 0, 0);
+  private baseFor(area: AreaId): HTMLCanvasElement {
+    const cached = this.bases.get(area);
+    if (cached) return cached;
+    const def = areaDef(area);
+    const base = document.createElement('canvas');
+    base.width = this.canvas.width;
+    base.height = this.canvas.height;
+    const ctx = base.getContext('2d')!;
+    ctx.setTransform(base.width / def.cols, 0, 0, base.height / def.rowsCount, 0, 0);
     ctx.fillStyle = '#2a2348';
-    ctx.fillRect(0, 0, MAP_W, MAP_H);
+    ctx.fillRect(0, 0, def.cols, def.rowsCount);
+    const outdoors = def.outdoor;
 
-    for (let r = 0; r < MAP_H; r++) {
-      for (let c = 0; c < MAP_W; c++) {
-        const ch = charAt(c, r);
+    for (let r = 0; r < def.rowsCount; r++) {
+      for (let c = 0; c < def.cols; c++) {
+        const ch = charAt(c, r, area);
+        const outside = outdoors && isExteriorCell(area, c, r);
         if (ch === '#') {
-          ctx.fillStyle = r === MAP_H - 1 ? '#5d4d91' : '#7a67b4';
+          ctx.fillStyle = r === def.rowsCount - 1 ? '#5d4d91' : outside ? '#5d5682' : '#7a67b4';
           ctx.fillRect(c, r, 1, 1);
           ctx.fillStyle = '#403467';
           ctx.fillRect(c, r, 1, 0.22);
           continue;
         }
-        ctx.fillStyle = ch === 'X' ? '#74f2c4' : MINI_FLOOR[zoneAt(c, r)]!;
+        if (ch === 'X' && area === 'ground') {
+          ctx.fillStyle = '#74f2c4';
+        } else if (ch === '~') {
+          ctx.fillStyle = '#63c9ea';
+        } else {
+          const zid = zoneAtTile(area, c, r);
+          ctx.fillStyle = MINI_FLOOR[zid] ?? '#c8c2d6';
+        }
         ctx.fillRect(c, r, 1, 1);
+
         if (ch === 'c') {
-          ctx.fillStyle = '#5a4a8e';
+          ctx.fillStyle = outside ? '#8a6a4a' : '#5a4a8e';
           this.roundRect(ctx, c + 0.12, r + 0.12, 0.76, 0.76, 0.16);
           ctx.fill();
         } else if (ch === 'd') {
-          ctx.fillStyle = '#e79a58';
+          ctx.fillStyle = outside ? '#7f9fd9' : '#e79a58';
           this.roundRect(ctx, c + 0.18, r + 0.3, 0.64, 0.4, 0.12);
           ctx.fill();
         } else if (ch === 't') {
@@ -88,26 +134,52 @@ export class Minimap {
           ctx.fillStyle = '#ff8fa3';
           this.roundRect(ctx, c + 0.12, r + 0.24, 0.76, 0.52, 0.18);
           ctx.fill();
+        } else if (ch === 'h') {
+          ctx.fillStyle = '#2f9e5b';
+          this.roundRect(ctx, c + 0.06, r + 0.06, 0.88, 0.88, 0.2);
+          ctx.fill();
         } else if (ch === 'p') {
-          ctx.fillStyle = '#42c97a';
+          ctx.fillStyle = outside ? '#2f9e5b' : '#42c97a';
           ctx.beginPath();
-          ctx.arc(c + 0.5, r + 0.5, 0.3, 0, Math.PI * 2);
+          ctx.arc(c + 0.5, r + 0.5, outside ? 0.4 : 0.3, 0, Math.PI * 2);
           ctx.fill();
         }
       }
     }
 
-    // Tiny extract chevrons at the lobby portal
-    ctx.strokeStyle = '#1d6f62';
-    ctx.lineWidth = 0.14;
-    for (let i = 0; i < 2; i++) {
-      const y = 19.35 + i * 0.42;
-      ctx.beginPath();
-      ctx.moveTo(14.7, y + 0.25);
-      ctx.lineTo(15.5, y);
-      ctx.lineTo(16.3, y + 0.25);
+    // Elevator doors / stairwell markers (color keyed to destination floor).
+    for (const tp of TRAVEL_POINTS) {
+      if (tp.area !== area) continue;
+      const tx = tp.x / TILE;
+      const tz = tp.z / TILE;
+      ctx.fillStyle = tp.destArea === 'ground' ? '#35c2b5' : tp.destArea === 'floor2' ? '#ffcc33' : '#a78bfa';
+      ctx.strokeStyle = '#241c3a';
+      ctx.lineWidth = 0.12;
+      this.roundRect(ctx, tx - 0.42, tz - 0.34, 0.84, 0.68, 0.16);
+      ctx.fill();
       ctx.stroke();
     }
+
+    if (area === 'ground') {
+      // Extraction ring next to the lobby east wall.
+      const ex = EXTRACT_CENTER.x / TILE;
+      const ez = EXTRACT_CENTER.z / TILE;
+      ctx.strokeStyle = '#1d6f62';
+      ctx.lineWidth = 0.22;
+      ctx.beginPath();
+      ctx.arc(ex, ez, 1.0, 0, Math.PI * 2);
+      ctx.stroke();
+      // Front entrance opening on the south wall.
+      const fx = FRONT_DOOR.x / TILE;
+      const fz = FRONT_DOOR.z / TILE;
+      ctx.fillStyle = '#ffcc33';
+      ctx.fillRect(fx - 2.2, fz - 0.35, 4.4, 0.7);
+      // Back service door (locked).
+      ctx.fillStyle = '#7a5cff';
+      ctx.fillRect(32.3, 9.55, 1.4, 0.45);
+    }
+    this.bases.set(area, base);
+    return base;
   }
 
   private roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
@@ -127,11 +199,12 @@ export class Minimap {
 
   render(data: MinimapData): void {
     const ctx = this.ctx;
-    const sx = this.canvas.width / MAP_W;
-    const sy = this.canvas.height / MAP_H;
+    const def = areaDef(data.area);
+    const sx = this.canvas.width / def.cols;
+    const sy = this.canvas.height / def.rowsCount;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    ctx.drawImage(this.base, 0, 0);
+    ctx.drawImage(this.baseFor(data.area), 0, 0);
     ctx.setTransform(sx, 0, 0, sy, 0, 0);
 
     // guards: cones + dots

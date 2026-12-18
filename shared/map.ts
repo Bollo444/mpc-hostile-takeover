@@ -1,80 +1,349 @@
 /**
- * The Synergy Dynamics HQ floor plan. One character = one 2m x 2m tile.
+ * Synergy Dynamics HQ — three floors plus the surrounding grounds.
+ * One character = one 2m x 2m tile.
  *
- * # wall (blocks movement + vision)      c tall cabinet / rack (blocks movement + vision)
- * d desk (low cover)                     t table / counter (low cover)
- * s sofa / bench (low cover)             p plant (low cover)
- * . floor                                X extraction zone
+ * # wall / solid boundary                c tall cabinet / rack / dumpster / truck
+ * d desk / parked car (low cover)        t table / picnic table (low cover)
+ * s sofa / bench (low cover)             p plant / large tree (outdoor trees block vision)
+ * h hedge (blocks movement + vision)     ~ pond (blocks movement)
+ * . interior floor                       , grass
+ * : pavement / road                      X extraction zone
  *
  * Low cover blocks movement, but a crouching agent behind it is hidden from guards.
  */
 export const TILE = 2;
-export const MAP_W = 32;
-export const MAP_H = 22;
 
-export const MAP_ROWS: readonly string[] = [
-  '################################',
-  '#.cccc....#.c..c..c.#.c......c.#',
-  '#.tt......#.c.....c.#....tt....#',
-  '#.......pp.....................#',
-  '#.ss.tt...#..tt.tt..#.ss....p..#',
-  '#.......p.#.p.....p.#.....pp...#',
-  '###.###########.#########.######',
-  '#..............................#',
-  '#...p......................p...#',
-  '#####.######.###########.###.###',
-  '#..dd...dd...dd...#............#',
-  '#.................#...tttttt...#',
-  '#..dd...dd...dd.....p........p.#',
-  '#.................#............#',
-  '#.....dd...dd.....#.p......p...#',
-  '####.#########..#########.######',
-  '#.cc..cc..#..p...p..#..c....c..#',
-  '#.cc..cc..#.........#..........#',
-  '#...........tt....p.......tt...#',
-  '#.cc..cc..#...XXX...#..ss...c..#',
-  '#.........#...XXX...#..........#',
-  '################################',
+export type AreaId = 'ground' | 'floor2' | 'floor3';
+export const AREA_IDS: readonly AreaId[] = ['ground', 'floor2', 'floor3'];
+
+export const GROUND_ROWS: readonly string[] = [
+  '################################################################',
+  '#,,,,,,,,p,,,,,,,,,,,,p,,hhh,,,,,p,,,,,,,p,,,hhh,,,,,,,,,,,,,,,#',
+  '#,,,,::::,,,,,,p,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,p,,,,::::,,,,#',
+  '#,,,,::::::::::::::::::::::::::::::::::::::::::::::::::::::,,,,#',
+  '#,,,,::::::dd::::::::::::::::::::::::::::::::::::::::::::::,,,,#',
+  '#,,,,:::::::::::::::::::::::::::::::::::::ccc::::::::::::::,,,,#',
+  '#,,,,::::::::::::::::::::::::::::::::::::::::::::::::cc::::,,,,#',
+  '#,,,,::::::::ss::::::::::::::::::::::::::::::::::::::::::::,,,,#',
+  '#,,,,::::,tt,s,,,,,,,,,,,,,,:::tt::::::,ccc,,,,,,,,,,,,::::,,,,#',
+  '#,,,,::::,,,,,,,,,ss,,,,,,,cc::::::cc::,,,,,,,,,cc,,,,,::::,,,,#',
+  '#,h,,::::,,###########################################,::::,,,,#',
+  '#,h,,::::,,#p.......................................p#,::::,,,,#',
+  '#,hp,::::,,#p.......................................p#,::::,p,,#',
+  '#,,,,::::,,#####..#########..###########..############,::::,,,,#',
+  '#,,,,::::p,#pcc....cc.#p.........#.p.................#p::::,,,,#',
+  '#,,,,::::,,#..tttt..p.#.cc....cc.#..p......ddd...cc..#,::::,,,,#',
+  '#,,,,::::,,#..tttt....#.cc....cc.#.p........d....cc..#,::::,,,,#',
+  '#,,,,::::,,#...ssss...#.dd....dd.#...ssss........cc..#,::::,,,,#',
+  '#,,,,::::,,#.........p#....p.p...#............p....p.#,::::,,,,#',
+  '#,,,,::::,,#####..#########..###########..############,::::,,,,#',
+  '#,,,,::::,,#p........................................#,::::,,,,#',
+  '#,,,,::::,,#p........................................#,::::,,,,#',
+  '#,,,,::::,,####..#################..##########..######,::::,,,,#',
+  '#,,,,::::,,#p...............p#p.........p#pcc......cp#,::::,,,,#',
+  '#,,p,::::,,#...dd..dd...dd...#.....p.....#.cc......c.#,::::,p,,#',
+  '#,,,,::::,,#.................#..ttttttt..#...........#,::::,,,,#',
+  '#,,,,::::,,#...dd..dd...dd...#..ttttttt..#..dd..dd...#,::::,,,,#',
+  '#,,,,::::,,#p...............p#...........#...........#,::::,,,,#',
+  '#,,,,::::,,#..ss..........ss.#p.........p#..dd..dd..p#,::::,,,,#',
+  '#,,,,::::,,####..###########............######..######,::::,,,,#',
+  '#,,,,::::,,#...........#p.................p#p........#,::::,,,,#',
+  '#,,,,::::,,#.cc...cc...#...................#......cc.#,::::,,,,#',
+  '#,,,,::::p,#.cc...cc.p.#...................#.ttt..cc.#p::::,,,,#',
+  '#,,,,::::,,#.cc...cc...#...................#......cc.#,::::,,,,#',
+  '#,,,,::::,,#p........p.#p.................p#p.......p#,::::,,,,#',
+  '#,,,,::::,,####################....###################,::::,,,,#',
+  '#,,p,::::,,,,,,,,,,,:::::::::::::::::::::::::::::,,,,,,::::,ph,#',
+  '#,,,,::::::::::::::::::::::::::::::::::::::::::::::cccc::::,,h,#',
+  '#,,,,::::::::::::::::::t::::::::::pp:::pppp:::t::::cccc::::,,h,#',
+  '#,,,,::d::d::d::d:::::s:::::::::::~~ss:::::::::s::t::::::::,,,,#',
+  '#,,,,:::::::::::::::::s:::::::::::~~ss:::::p:::s::t::::::::,,,,#',
+  '#,,,,::::::::::::::::::t::::::::::pp::::p:p:::t::::::::::::,,,,#',
+  '#,,,,::d::d::d::d::::::::::::::::::::::::::::::::::::::::::,,,,#',
+  '#,,,,::::::::::::::::::::::::::::::::::::::::::::::::::::::,,,,#',
+  '#,,,,::::::::::::::::p::::::::::::::::::::::p:::::::p::::::,,,,#',
+  '#,,,,:d:::::::::::::::::::p:::::::::::p::::::::::::::::d:::,,,,#',
+  '#,,,,::::::::::::::::::::::::::::::::::::::::::::::::::::::,,,,#',
+  '################################################################',
 ];
 
+export const FLOOR2_ROWS: readonly string[] = [
+  '########################################',
+  '#......................................#',
+  '#.ccc....ccc.#.p........p.#............#',
+  '#...........p#............#.cc......cc.#',
+  '#............#..dd...dd...#.cc......cc.#',
+  '#...tttttt...#..dd...dd...#.....dd.....#',
+  '#p..tttttt...#.....p......#.....dd....p#',
+  '#............#............#............#',
+  '#...........p#..dd...dd...#.cc......cc.#',
+  '#.cc...p..cc.#............#....d..d....#',
+  '#............#.p........p.#p..........p#',
+  '######..###########..###########..######',
+  '#......................................#',
+  '#......................................#',
+  '######..###########..###########..######',
+  '#p...........#...........p#p..........p#',
+  '#..tttttttt..#pdd..p..dd..#..sss..dd...#',
+  '#..tttttttt..#.dd.....dd..#..sss..dd...#',
+  '#...........p#...........p#.........p.p#',
+  '######..###########..###########..######',
+  '#p..........#p............p#...........#',
+  '#.....tt....#..............#.cc.....cc.#',
+  '#..ss...ss..#..............#.cc.....cc.#',
+  '#.ss........#..............#.cc.....cc.#',
+  '#p.........p#p............p#p.........p#',
+  '########################################',
+];
+
+export const FLOOR3_ROWS: readonly string[] = [
+  '########################################',
+  '#......................................#',
+  '#............#c......p....#p..........p#',
+  '#.cc.....cc..#..........c.#............#',
+  '#.cc.....cc..#...ddd....c.#............#',
+  '#............#....d.....c.#..tttttttt..#',
+  '#p...dddd...p#............#..tttttttt..#',
+  '#....dddd....#.ss........p#............#',
+  '#.cc.....cc..#.ss.....dd..#.....pp.....#',
+  '#............#........dd..#............#',
+  '#...........p#p..........c#p..........p#',
+  '######..###########..###########..######',
+  '#......................................#',
+  '#......................................#',
+  '######..###########..###########..######',
+  '#p..........p#..........s.#p..........p#',
+  '#..dd..dd....#...pp..pp...#..sss.t.ss..#',
+  '#..dd..dd....#...pp..pp...#..sss.t.ss..#',
+  '#p........p..#.s..........#p..........p#',
+  '######..###########..###########..######',
+  '#p..........#p............p#..........p#',
+  '#.cc....cc..#..............#.ccc.p.....#',
+  '#.cc....cc..#..............#.ccc..ttt..#',
+  '#.cc....cc..#..............#......ttt..#',
+  '#..........p#............p#..t......p..#',
+  '########################################',
+];
+
+const GROUND_DEF = {
+  id: 'ground' as const,
+  name: 'Ground Floor',
+  fullName: 'Ground Floor & Grounds',
+  shortName: 'Ground',
+  rows: GROUND_ROWS,
+  cols: GROUND_ROWS[0]!.length,
+  rowsCount: GROUND_ROWS.length,
+  outdoor: true,
+};
+const FLOOR2_DEF = {
+  id: 'floor2' as const,
+  name: 'Floor 2',
+  fullName: 'Floor 2 · Legal & Finance',
+  shortName: 'Floor 2',
+  rows: FLOOR2_ROWS,
+  cols: FLOOR2_ROWS[0]!.length,
+  rowsCount: FLOOR2_ROWS.length,
+  outdoor: false,
+};
+const FLOOR3_DEF = {
+  id: 'floor3' as const,
+  name: 'Floor 3',
+  fullName: 'Floor 3 · Executive & R&D',
+  shortName: 'Floor 3',
+  rows: FLOOR3_ROWS,
+  cols: FLOOR3_ROWS[0]!.length,
+  rowsCount: FLOOR3_ROWS.length,
+  outdoor: false,
+};
+
+export interface AreaDef {
+  id: AreaId;
+  name: string;
+  fullName: string;
+  shortName: string;
+  rows: readonly string[];
+  cols: number;
+  rowsCount: number;
+  outdoor: boolean;
+}
+
+export const AREAS: Record<AreaId, AreaDef> = {
+  ground: GROUND_DEF,
+  floor2: FLOOR2_DEF,
+  floor3: FLOOR3_DEF,
+};
+
+/** Backwards-compatible aliases for the ground floor. */
+export const MAP_W = GROUND_DEF.cols;
+export const MAP_H = GROUND_DEF.rowsCount;
+export const MAP_ROWS = GROUND_ROWS;
 export const WORLD_W = MAP_W * TILE;
 export const WORLD_H = MAP_H * TILE;
 
-/** Lobby spawn tiles (col, row), in join order. Agents arrive in the entry lobby south of the ID gate. */
+export function areaDef(area: AreaId): AreaDef {
+  return AREAS[area] ?? AREAS.ground;
+}
+
+export function isAreaId(raw: unknown): raw is AreaId {
+  return raw === 'ground' || raw === 'floor2' || raw === 'floor3';
+}
+
+/** Lobby spawn tiles (col, row), in join order. Agents arrive on the ground floor lobby. */
 export const SPAWN_TILES: ReadonlyArray<readonly [number, number]> = [
-  [11, 19],
-  [18, 19],
-  [12, 19],
-  [19, 19],
-  [11, 20],
-  [18, 20],
-  [12, 20],
-  [19, 20],
+  [28, 32],
+  [36, 32],
+  [29, 32],
+  [37, 32],
+  [28, 33],
+  [36, 33],
+  [29, 33],
+  [37, 33],
 ];
 
-export const EXTRACT_CENTER = { x: 31, z: 40 };
+/** Extraction elevator in the ground-floor lobby (east side). */
+export const EXTRACT_CENTER = { x: 79, z: 65 };
 export const EXTRACT_HALF = { x: 3.05, z: 1.8 };
 
 /** Security checkpoint: turnstiles span the lobby width at z = LOBBY_GATE_Z. */
-export const LOBBY_GATE_Z = 38;
-export const LOBBY_GATE_X_MIN = 22;
-export const LOBBY_GATE_X_MAX = 40;
+export const LOBBY_GATE_Z = 60;
+export const LOBBY_GATE_X_MIN = 56;
+export const LOBBY_GATE_X_MAX = 80;
 /** Badge printer kiosk in the entry lobby (reachable from the first spawn tile). */
-export const KIOSK_POS = { x: 24.4, z: 40.4 };
+export const KIOSK_POS = { x: 55, z: 65 };
 /** Turnstile badge reader. */
-export const GATE_POS = { x: 28.7, z: 37.95 };
-/** Where an escaped agent pops back onto the office floor (main corridor by the lobby). */
-export const ESCAPE_POINT = { x: 31, z: 35 };
+export const GATE_POS = { x: 63.6, z: 59.95 };
+/** Where an escaped agent pops back onto the ground floor (main corridor). */
+export const ESCAPE_POINT = { x: 67, z: 43 };
+/** Walkable front entrance gap in the lobby south wall (leads to the front plaza). */
+export const FRONT_DOOR = { x: 66, z: 71, outsideZ: 73.5 };
+/** Decorative locked staff door on the back of the building. */
+export const BACK_DOOR = { x: 66, z: 20 };
+
+export interface TravelPoint {
+  id: string;
+  area: AreaId;
+  /** Action label shown near the elevator. */
+  label: string;
+  /** Short destination label (also used on the 3D elevator header). */
+  destLabel: string;
+  x: number;
+  z: number;
+  destArea: AreaId;
+  destX: number;
+  destZ: number;
+  destYaw: number;
+}
+
+export const TRAVEL_RANGE = 2.6;
+
+/**
+ * Elevator doors. Two doors sit side by side on each floor: the lobby bank opens onto both
+ * upper floors, and each upper foyer can ride down to the lobby or across to the other floor.
+ */
+export const TRAVEL_POINTS: readonly TravelPoint[] = [
+  {
+    id: 'ground_to_floor2',
+    area: 'ground',
+    label: 'Elevator to Floor 2',
+    destLabel: 'FLOOR 2',
+    x: 51,
+    z: 63,
+    destArea: 'floor2',
+    destX: 33,
+    destZ: 45,
+    destYaw: Math.PI,
+  },
+  {
+    id: 'ground_to_floor3',
+    area: 'ground',
+    label: 'Elevator to Floor 3',
+    destLabel: 'FLOOR 3',
+    x: 51,
+    z: 67,
+    destArea: 'floor3',
+    destX: 33,
+    destZ: 45,
+    destYaw: Math.PI,
+  },
+  {
+    id: 'floor2_to_ground',
+    area: 'floor2',
+    label: 'Elevator to Ground Lobby',
+    destLabel: 'LOBBY',
+    x: 33,
+    z: 47,
+    destArea: 'ground',
+    destX: 53,
+    destZ: 63,
+    destYaw: 0,
+  },
+  {
+    id: 'floor2_to_floor3',
+    area: 'floor2',
+    label: 'Elevator to Floor 3',
+    destLabel: 'FLOOR 3',
+    x: 47,
+    z: 47,
+    destArea: 'floor3',
+    destX: 47,
+    destZ: 45,
+    destYaw: Math.PI,
+  },
+  {
+    id: 'floor3_to_ground',
+    area: 'floor3',
+    label: 'Elevator to Ground Lobby',
+    destLabel: 'LOBBY',
+    x: 33,
+    z: 47,
+    destArea: 'ground',
+    destX: 53,
+    destZ: 67,
+    destYaw: 0,
+  },
+  {
+    id: 'floor3_to_floor2',
+    area: 'floor3',
+    label: 'Elevator to Floor 2',
+    destLabel: 'FLOOR 2',
+    x: 47,
+    z: 47,
+    destArea: 'floor2',
+    destX: 47,
+    destZ: 45,
+    destYaw: Math.PI,
+  },
+];
+
+export function travelPointsIn(area: AreaId): TravelPoint[] {
+  return TRAVEL_POINTS.filter((t) => t.area === area);
+}
+
+/** Nearest elevator interaction point within range on the given floor, if any. */
+export function travelPointNear(area: AreaId, x: number, z: number, range = TRAVEL_RANGE): TravelPoint | null {
+  let best: TravelPoint | null = null;
+  let bestD = range;
+  for (const tp of TRAVEL_POINTS) {
+    if (tp.area !== area) continue;
+    const d = Math.hypot(tp.x - x, tp.z - z);
+    if (d <= bestD) {
+      bestD = d;
+      best = tp;
+    }
+  }
+  return best;
+}
 
 export type Vec2 = { x: number; z: number };
 
-export function charAt(col: number, row: number): string {
-  if (col < 0 || row < 0 || col >= MAP_W || row >= MAP_H) return '#';
-  return MAP_ROWS[row]![col]!;
+export function charAt(col: number, row: number, area: AreaId = 'ground'): string {
+  const def = areaDef(area);
+  if (col < 0 || row < 0 || col >= def.cols || row >= def.rowsCount) return '#';
+  return def.rows[row]![col]!;
 }
 
-export function charAtWorld(x: number, z: number): string {
-  return charAt(Math.floor(x / TILE), Math.floor(z / TILE));
+export function charAtWorld(x: number, z: number, area: AreaId = 'ground'): string {
+  return charAt(Math.floor(x / TILE), Math.floor(z / TILE), area);
 }
 
 export function tileToWorld(col: number, row: number): Vec2 {
@@ -85,37 +354,59 @@ export function worldToTile(x: number, z: number): { col: number; row: number } 
   return { col: Math.floor(x / TILE), row: Math.floor(z / TILE) };
 }
 
-/** Blocks walking (walls + all furniture). */
-export function isBlockingChar(ch: string): boolean {
-  return ch === '#' || ch === 'c' || ch === 'd' || ch === 't' || ch === 's' || ch === 'p';
+/** True for tiles outside the ground-floor building shell (grounds, yard, plaza, street). */
+export function isExteriorCell(area: AreaId, col: number, row: number): boolean {
+  if (area !== 'ground') return false;
+  return col <= 10 || col >= 54 || row <= 9 || row >= 36;
 }
 
-/** Blocks line of sight even when standing (walls + tall furniture). */
+/** Blocks walking (walls + all furniture + hedges + water). */
+export function isBlockingChar(ch: string): boolean {
+  return ch === '#' || ch === 'c' || ch === 'd' || ch === 't' || ch === 's' || ch === 'p' || ch === 'h' || ch === '~';
+}
+
+/** Blocks line of sight even when standing (walls + tall furniture + hedges). */
 export function blocksVisionChar(ch: string): boolean {
-  return ch === '#' || ch === 'c';
+  return ch === '#' || ch === 'c' || ch === 'h';
+}
+
+/** Vision blocking on a specific tile: outdoor trees are tall enough to hide behind when standing. */
+export function blocksVisionAt(area: AreaId, col: number, row: number): boolean {
+  const ch = charAt(col, row, area);
+  if (blocksVisionChar(ch)) return true;
+  return ch === 'p' && isExteriorCell(area, col, row);
+}
+
+/** Tiles that should pull the third-person camera in (walls, racks, hedges, outdoor trees). */
+export function blocksCameraAt(area: AreaId, col: number, row: number): boolean {
+  return blocksVisionAt(area, col, row);
 }
 
 export function isLowCoverChar(ch: string): boolean {
   return ch === 'd' || ch === 't' || ch === 's' || ch === 'p';
 }
 
-export function isWalkableTile(col: number, row: number): boolean {
-  return !isBlockingChar(charAt(col, row));
+export function isWalkableTile(col: number, row: number, area: AreaId = 'ground'): boolean {
+  return !isBlockingChar(charAt(col, row, area));
 }
 
-export function inExtractionZone(x: number, z: number): boolean {
-  return Math.abs(x - EXTRACT_CENTER.x) <= EXTRACT_HALF.x && Math.abs(z - EXTRACT_CENTER.z) <= EXTRACT_HALF.z;
+export function inExtractionZone(x: number, z: number, area: AreaId = 'ground'): boolean {
+  return (
+    area === 'ground' &&
+    Math.abs(x - EXTRACT_CENTER.x) <= EXTRACT_HALF.x &&
+    Math.abs(z - EXTRACT_CENTER.z) <= EXTRACT_HALF.z
+  );
 }
 
 /** True if a circle at (x,z) with the given radius overlaps any blocking tile. */
-export function collidesCircle(x: number, z: number, radius: number): boolean {
+export function collidesCircle(x: number, z: number, radius: number, area: AreaId = 'ground'): boolean {
   const minCol = Math.floor((x - radius) / TILE);
   const maxCol = Math.floor((x + radius) / TILE);
   const minRow = Math.floor((z - radius) / TILE);
   const maxRow = Math.floor((z + radius) / TILE);
   for (let row = minRow; row <= maxRow; row++) {
     for (let col = minCol; col <= maxCol; col++) {
-      if (!isBlockingChar(charAt(col, row))) continue;
+      if (!isBlockingChar(charAt(col, row, area))) continue;
       const left = col * TILE;
       const top = row * TILE;
       const nx = Math.max(left, Math.min(x, left + TILE));
@@ -129,29 +420,36 @@ export function collidesCircle(x: number, z: number, radius: number): boolean {
 }
 
 /**
- * Slide a circle by (dx,dz) against the office grid. Mutates pos and returns it.
+ * Slide a circle by (dx,dz) against an area's grid. Mutates pos and returns it.
  * Sub-steps keep fast sprinting from tunnelling through 2m walls.
  */
-export function moveCircle(pos: Vec2, dx: number, dz: number, radius: number): Vec2 {
+export function moveCircle(pos: Vec2, dx: number, dz: number, radius: number, area: AreaId = 'ground'): Vec2 {
   const dist = Math.hypot(dx, dz);
   const steps = Math.max(1, Math.ceil(dist / (radius * 0.45)));
   const sx = dx / steps;
   const sz = dz / steps;
   for (let i = 0; i < steps; i++) {
-    if (sx !== 0 && !collidesCircle(pos.x + sx, pos.z, radius)) pos.x += sx;
-    if (sz !== 0 && !collidesCircle(pos.x, pos.z + sz, radius)) pos.z += sz;
+    if (sx !== 0 && !collidesCircle(pos.x + sx, pos.z, radius, area)) pos.x += sx;
+    if (sz !== 0 && !collidesCircle(pos.x, pos.z + sz, radius, area)) pos.z += sz;
   }
   return pos;
 }
 
 /**
  * Move a player like moveCircle, but agents without lobby access cannot cross the ID turnstile
- * from the entry lobby into the office floor. Used by both server simulation and client prediction.
+ * in the ground-floor lobby. Used by both server simulation and client prediction.
  */
-export function movePlayer(pos: Vec2, dx: number, dz: number, radius: number, lobbyAccess: boolean): Vec2 {
+export function movePlayer(
+  pos: Vec2,
+  dx: number,
+  dz: number,
+  radius: number,
+  lobbyAccess: boolean,
+  area: AreaId = 'ground',
+): Vec2 {
   const beforeZ = pos.z;
-  moveCircle(pos, dx, dz, radius);
-  if (!lobbyAccess) {
+  moveCircle(pos, dx, dz, radius, area);
+  if (!lobbyAccess && area === 'ground') {
     const gateTop = LOBBY_GATE_Z + radius;
     const inLane = pos.x > LOBBY_GATE_X_MIN && pos.x < LOBBY_GATE_X_MAX;
     if (inLane && beforeZ >= LOBBY_GATE_Z && pos.z < gateTop) pos.z = gateTop;
@@ -160,7 +458,7 @@ export function movePlayer(pos: Vec2, dx: number, dz: number, radius: number, lo
 }
 
 export interface TraceResult {
-  /** A wall or tall cabinet was crossed before reaching the target. */
+  /** A wall, tall cabinet, hedge, or outdoor tree was crossed before reaching the target. */
   hitWall: boolean;
   /** At least one low-cover tile was crossed before reaching the target. */
   hitLow: boolean;
@@ -168,8 +466,8 @@ export interface TraceResult {
   distance: number;
 }
 
-/** Grid DDA ray trace from (x0,z0) to (x1,z1). */
-export function traceLine(x0: number, z0: number, x1: number, z1: number): TraceResult {
+/** Grid DDA ray trace from (x0,z0) to (x1,z1) on an area. */
+export function traceLine(x0: number, z0: number, x1: number, z1: number, area: AreaId = 'ground'): TraceResult {
   const dx = x1 - x0;
   const dz = z1 - z0;
   const total = Math.hypot(dx, dz);
@@ -199,26 +497,26 @@ export function traceLine(x0: number, z0: number, x1: number, z1: number): Trace
       tMaxZ += tDeltaZ;
     }
     if (t >= 1 - 1e-9) break;
-    const ch = charAt(col, row);
-    if (blocksVisionChar(ch)) return { hitWall: true, hitLow, distance: total * Math.max(0, t) };
+    const ch = charAt(col, row, area);
+    if (blocksVisionAt(area, col, row)) return { hitWall: true, hitLow, distance: total * Math.max(0, t) };
     if (isLowCoverChar(ch)) hitLow = true;
     if (col === endCol && row === endRow) break;
   }
   return { hitWall: false, hitLow, distance: total };
 }
 
-/** Distance a vision ray travels before hitting a wall or tall cabinet. */
-export function rayCast(x0: number, z0: number, dirX: number, dirZ: number, maxDist: number): number {
+/** Distance a vision ray travels before hitting a wall or tall cover. */
+export function rayCast(x0: number, z0: number, dirX: number, dirZ: number, maxDist: number, area: AreaId = 'ground'): number {
   const len = Math.hypot(dirX, dirZ);
   if (len < 1e-9) return 0;
   const nx = dirX / len;
   const nz = dirZ / len;
-  const res = traceLine(x0, z0, x0 + nx * maxDist, z0 + nz * maxDist);
+  const res = traceLine(x0, z0, x0 + nx * maxDist, z0 + nz * maxDist, area);
   return res.hitWall ? res.distance : maxDist;
 }
 
 /** True if a straight walk between two world points never enters a blocking tile. */
-export function hasClearWalk(x0: number, z0: number, x1: number, z1: number): boolean {
+export function hasClearWalk(x0: number, z0: number, x1: number, z1: number, area: AreaId = 'ground'): boolean {
   const dx = x1 - x0;
   const dz = z1 - z0;
   const total = Math.hypot(dx, dz);
@@ -227,7 +525,7 @@ export function hasClearWalk(x0: number, z0: number, x1: number, z1: number): bo
   let row = Math.floor(z0 / TILE);
   const endCol = Math.floor(x1 / TILE);
   const endRow = Math.floor(z1 / TILE);
-  if (isBlockingChar(charAt(col, row)) || isBlockingChar(charAt(endCol, endRow))) return false;
+  if (isBlockingChar(charAt(col, row, area)) || isBlockingChar(charAt(endCol, endRow, area))) return false;
   const stepX = dx > 0 ? 1 : dx < 0 ? -1 : 0;
   const stepZ = dz > 0 ? 1 : dz < 0 ? -1 : 0;
   const tDeltaX = stepX !== 0 ? Math.abs(TILE / dx) : Infinity;
@@ -247,28 +545,37 @@ export function hasClearWalk(x0: number, z0: number, x1: number, z1: number): bo
       tMaxZ += tDeltaZ;
     }
     if (t >= 1 + 1e-9) return true;
-    if (isBlockingChar(charAt(col, row))) return false;
+    if (isBlockingChar(charAt(col, row, area))) return false;
   }
   return false;
 }
 
 /**
- * A* over walkable tiles, returned as smoothed world-space points (excluding the start).
+ * A* over walkable tiles in one area, returned as smoothed world-space points (excluding the start).
  * Returns [] when already at the goal, or null when no route exists.
  */
-export function findPath(startX: number, startZ: number, goalCol: number, goalRow: number): Vec2[] | null {
-  if (!isWalkableTile(goalCol, goalRow)) return null;
+export function findPath(
+  startX: number,
+  startZ: number,
+  goalCol: number,
+  goalRow: number,
+  area: AreaId = 'ground',
+): Vec2[] | null {
+  const def = areaDef(area);
+  if (!isWalkableTile(goalCol, goalRow, area)) return null;
   const sc = Math.floor(startX / TILE);
   const sr = Math.floor(startZ / TILE);
   if (sc === goalCol && sr === goalRow) return [];
 
-  const key = (c: number, r: number) => r * MAP_W + c;
+  const W = def.cols;
+  const H = def.rowsCount;
+  const key = (c: number, r: number) => r * W + c;
   const startKey = key(sc, sr);
   const goalKey = key(goalCol, goalRow);
-  const gScore = new Float64Array(MAP_W * MAP_H).fill(Infinity);
-  const fScore = new Float64Array(MAP_W * MAP_H).fill(Infinity);
-  const cameFrom = new Int32Array(MAP_W * MAP_H).fill(-1);
-  const closed = new Uint8Array(MAP_W * MAP_H);
+  const gScore = new Float64Array(W * H).fill(Infinity);
+  const fScore = new Float64Array(W * H).fill(Infinity);
+  const cameFrom = new Int32Array(W * H).fill(-1);
+  const closed = new Uint8Array(W * H);
 
   const heuristic = (c: number, r: number) => {
     const ax = Math.abs(c - goalCol);
@@ -333,15 +640,15 @@ export function findPath(startX: number, startZ: number, goalCol: number, goalRo
       found = true;
       break;
     }
-    const cc = ck % MAP_W;
-    const cr = Math.floor(ck / MAP_W);
+    const cc = ck % W;
+    const cr = Math.floor(ck / W);
     for (const [dc, dr, cost] of dirs) {
       const nc = cc + dc;
       const nr = cr + dr;
-      if (!isWalkableTile(nc, nr)) continue;
+      if (!isWalkableTile(nc, nr, area)) continue;
       if (dc !== 0 && dr !== 0) {
         // no cutting corners: both orthogonal neighbours must be open
-        if (!isWalkableTile(cc + dc, cr) || !isWalkableTile(cc, cr + dr)) continue;
+        if (!isWalkableTile(cc + dc, cr, area) || !isWalkableTile(cc, cr + dr, area)) continue;
       }
       const nk = key(nc, nr);
       if (closed[nk]) continue;
@@ -359,18 +666,18 @@ export function findPath(startX: number, startZ: number, goalCol: number, goalRo
   const cells: Array<[number, number]> = [];
   let cur = goalKey;
   while (cur !== startKey && cur !== -1) {
-    cells.push([cur % MAP_W, Math.floor(cur / MAP_W)]);
+    cells.push([cur % W, Math.floor(cur / W)]);
     cur = cameFrom[cur]!;
   }
   cells.reverse();
-  const raw: Vec2[] = [ { x: startX, z: startZ }, ...cells.map(([c, r]) => tileToWorld(c, r)) ];
+  const raw: Vec2[] = [{ x: startX, z: startZ }, ...cells.map(([c, r]) => tileToWorld(c, r))];
 
   // String-pull: from each point, jump to the furthest point reachable in a straight walkable line.
   const out: Vec2[] = [];
   let idx = 0;
   while (idx < raw.length - 1) {
     let far = raw.length - 1;
-    while (far > idx + 1 && !hasClearWalk(raw[idx]!.x, raw[idx]!.z, raw[far]!.x, raw[far]!.z)) far--;
+    while (far > idx + 1 && !hasClearWalk(raw[idx]!.x, raw[idx]!.z, raw[far]!.x, raw[far]!.z, area)) far--;
     out.push(raw[far]!);
     idx = far;
   }
@@ -378,16 +685,111 @@ export function findPath(startX: number, startZ: number, goalCol: number, goalRo
 }
 
 /** Nearest walkable tile centre to a world point. Used for respawn/fallback positioning. */
-export function nearestWalkableCenter(x: number, z: number): Vec2 {
+export function nearestWalkableCenter(x: number, z: number, area: AreaId = 'ground'): Vec2 {
   const start = worldToTile(x, z);
   for (let radius = 0; radius < 8; radius++) {
     for (let dr = -radius; dr <= radius; dr++) {
       for (let dc = -radius; dc <= radius; dc++) {
-        if (isWalkableTile(start.col + dc, start.row + dr)) {
+        if (isWalkableTile(start.col + dc, start.row + dr, area)) {
           return tileToWorld(start.col + dc, start.row + dr);
         }
       }
     }
   }
   return { x: SPAWN_TILES[0]![0] * TILE + TILE / 2, z: SPAWN_TILES[0]![1] * TILE + TILE / 2 };
+}
+
+export type ZoneId =
+  | 'break'
+  | 'server'
+  | 'exec'
+  | 'north-corridor'
+  | 'corridor'
+  | 'pit'
+  | 'boardroom'
+  | 'compliance'
+  | 'records'
+  | 'lobby'
+  | 'security'
+  | 'legal'
+  | 'finance'
+  | 'hallway'
+  | 'conference'
+  | 'bullpen'
+  | 'marketing'
+  | 'lounge'
+  | 'foyer'
+  | 'archive'
+  | 'rnd'
+  | 'exec3'
+  | 'skyboard'
+  | 'studio'
+  | 'atrium'
+  | 'skylounge'
+  | 'vault'
+  | 'break3'
+  | 'parking'
+  | 'plaza'
+  | 'street'
+  | 'sidewalk'
+  | 'loading'
+  | 'garden'
+  | 'backalley'
+  | 'sidepath'
+  | 'grounds';
+
+/** Named zone for a tile, used by the renderer, minimap, clue text, and objective hints. */
+export function zoneAtTile(area: AreaId, col: number, row: number): ZoneId {
+  if (area === 'floor2') {
+    if (row <= 10) return col <= 12 ? 'legal' : col <= 25 ? 'finance' : 'compliance';
+    if (row <= 14) return 'hallway';
+    if (row <= 18) return col <= 12 ? 'conference' : col <= 25 ? 'bullpen' : 'marketing';
+    if (col <= 11) return 'lounge';
+    if (col <= 26) return 'foyer';
+    return 'archive';
+  }
+  if (area === 'floor3') {
+    if (row <= 10) return col <= 12 ? 'rnd' : col <= 25 ? 'exec3' : 'skyboard';
+    if (row <= 14) return 'hallway';
+    if (row <= 18) return col <= 12 ? 'studio' : col <= 25 ? 'atrium' : 'skylounge';
+    if (col <= 11) return 'vault';
+    if (col <= 26) return 'foyer';
+    return 'break3';
+  }
+  // Ground floor exterior
+  if (isExteriorCell(area, col, row)) {
+    if (row >= 45) return 'street';
+    if (row === 44) return 'sidewalk';
+    if (row >= 36) {
+      if (col <= 19) return 'parking';
+      return 'plaza';
+    }
+    if (row <= 9) {
+      if (col >= 27 && col <= 41 && row >= 8) return 'loading';
+      if (col <= 20) return 'garden';
+      if (col >= 42) return 'backalley';
+      return 'garden';
+    }
+    return 'sidepath';
+  }
+  // Ground floor interior
+  if (row <= 12) return 'north-corridor';
+  if (row <= 19) return col <= 21 ? 'break' : col <= 32 ? 'server' : 'exec';
+  if (row <= 22) return row === 22 && col >= 12 && (col <= 16 || (col >= 34 && col <= 35) || (col >= 46 && col <= 47))
+    ? col <= 16
+      ? 'pit'
+      : col <= 35
+        ? 'boardroom'
+        : 'compliance'
+    : 'corridor';
+  if (row <= 29) {
+    if (row === 29) {
+      if (col <= 22) return 'records';
+      if (col <= 42) return 'lobby';
+      return 'security';
+    }
+    return col <= 28 ? 'pit' : col <= 40 ? 'boardroom' : 'compliance';
+  }
+  if (row <= 34) return col <= 22 ? 'records' : col <= 42 ? 'lobby' : 'security';
+  return 'lobby';
 }

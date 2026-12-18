@@ -426,6 +426,10 @@ kbd {
   color: var(--yellow);
   letter-spacing: 1.8px;
 }
+#area-name {
+  color: #8ff2d2;
+  letter-spacing: 0.8px;
+}
 .topbar-divider {
   width: 1px;
   height: 28px;
@@ -1451,6 +1455,9 @@ h1 em {
   .room-block strong {
     font-size: 17px;
   }
+  .area-block strong {
+    font-size: 14px;
+  }
   .hud-card#cash-card {
     width: 190px;
   }
@@ -1479,6 +1486,9 @@ h1 em {
   #topbar .topbar-divider,
   #copy-invite-btn {
     display: none;
+  }
+  .area-block strong {
+    font-size: 12px;
   }
   #objective-card {
     top: 68px;
@@ -1717,6 +1727,13 @@ h1 em {
   background: #efe9f7;
   opacity: 0.82;
 }
+.phone-chip.taken {
+  background: #ffe1e4;
+}
+.phone-chip.taken .phone-btn,
+.phone-chip.used .phone-btn {
+  background: #e6deef;
+}
 .phone-btn {
   flex: none;
   display: inline-flex;
@@ -1883,6 +1900,7 @@ h1 em {
   inset: 0;
   z-index: 24;
   pointer-events: none;
+  touch-action: none;
 }
 #joystick-zone {
   position: absolute;
@@ -1952,7 +1970,10 @@ h1 em {
   box-shadow: 0 4px 0 var(--ink);
   cursor: pointer;
   pointer-events: auto;
-  touch-action: manipulation;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
 }
 .touch-btn small {
@@ -2082,6 +2103,9 @@ body.touch #interact-hint kbd {
 }
 .jail-panel {
   width: min(820px, 100%);
+  max-height: calc(100dvh - 112px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   margin: 0 auto;
   padding: 14px 16px 15px;
   border: 4px solid var(--ink);
@@ -2271,6 +2295,277 @@ body.touch #interact-hint kbd {
   background: #fff1cc;
   color: var(--ink);
   font-style: normal;
+}
+
+/* ---- basement: phone-hide pattern + Big Tony suspicion ---- */
+
+.jail-phone-hide {
+  margin-top: 9px;
+  padding: 8px 10px;
+  border: 2px solid var(--ink);
+  border-radius: 13px;
+  background: #f4eeff;
+}
+.jail-phone-hide.is-hidden {
+  background: #dcfff1;
+}
+.jail-phone-hide.is-seen {
+  background: #ffe1e4;
+}
+.jail-phone-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.jail-phone-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.jail-sub-title {
+  font-family: var(--display);
+  font-weight: 400;
+  font-size: 15px;
+  letter-spacing: 0.4px;
+  line-height: 1.05;
+}
+.jail-phone-head small {
+  color: var(--ink-soft);
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+.jail-phone-state {
+  flex: none;
+  padding: 3px 7px;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  background: var(--yellow);
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.6px;
+}
+.jail-phone-hide.is-hidden .jail-phone-state {
+  background: var(--mint);
+}
+.jail-phone-hide.is-seen .jail-phone-state {
+  background: var(--coral);
+  color: #fff;
+}
+.jail-pattern-empty {
+  color: var(--ink-soft);
+  font-size: 10px;
+  font-weight: 800;
+}
+.jail-pattern {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  margin: 6px 0;
+}
+.pattern-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 30px;
+  border: 2px solid var(--ink);
+  border-radius: 9px;
+  background: #fff;
+  font-family: var(--display);
+  font-size: 17px;
+  line-height: 1;
+}
+.pattern-arrow.done {
+  background: var(--mint);
+  opacity: 0.72;
+}
+.pattern-arrow.current {
+  background: var(--yellow);
+  transform: translateY(-2px);
+  box-shadow: 0 3px 0 var(--ink);
+}
+.pattern-arrow.failed {
+  background: var(--coral);
+  color: #fff;
+}
+.jail-pad {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.jail-dir-btn {
+  height: 42px;
+  border: 2.5px solid var(--ink);
+  border-radius: 11px;
+  background: var(--cream);
+  color: var(--ink);
+  font-family: var(--display);
+  font-size: 21px;
+  line-height: 1;
+  box-shadow: 0 3px 0 var(--ink);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.jail-dir-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--ink);
+}
+.jail-dir-btn:disabled {
+  opacity: 0.4;
+  box-shadow: none;
+  cursor: default;
+}
+
+.tony-meter {
+  margin-bottom: 8px;
+  padding: 7px 10px 8px;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  background: #fff;
+}
+.tony-meter-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.tony-title {
+  color: var(--ink-soft);
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.9px;
+}
+.tony-mood {
+  margin-left: auto;
+  padding: 1px 6px;
+  border: 1.5px solid var(--ink);
+  border-radius: 999px;
+  background: #dcfff1;
+  font-size: 8.5px;
+  font-weight: 900;
+  letter-spacing: 0.5px;
+}
+.tony-mood.suspicious {
+  background: #fff1cc;
+}
+.tony-mood.watching,
+.tony-mood.shakedown {
+  background: var(--coral);
+  color: #fff;
+}
+.tony-pct {
+  min-width: 32px;
+  font-family: var(--display);
+  font-size: 14px;
+  line-height: 1;
+  text-align: right;
+}
+.tony-track {
+  height: 10px;
+  overflow: hidden;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: #eadff8;
+}
+.tony-fill {
+  width: 0%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--mint), var(--yellow) 55%, var(--coral));
+  transition: width 0.12s linear;
+}
+.tony-sub {
+  margin-top: 4px;
+  color: var(--ink-soft);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+.tony-meter.watching {
+  background: #fff0f2;
+  animation: guardPulse 0.45s ease-in-out infinite alternate;
+}
+.tony-meter.shakedown {
+  background: #ffe1e4;
+}
+
+.jail-check {
+  margin-bottom: 9px;
+  padding: 8px 10px 9px;
+  border: 3px solid var(--ink);
+  border-radius: 14px;
+  background: #ffe1e4;
+  box-shadow: 0 4px 0 rgba(36, 28, 58, 0.25);
+  animation: jailCheckPop 0.18s ease-out both;
+}
+.jail-check-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.jail-check-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.jail-check-icon {
+  flex: none;
+  font-size: 24px;
+  line-height: 1;
+}
+.jail-check-head b {
+  font-family: var(--display);
+  font-weight: 400;
+  font-size: 18px;
+  letter-spacing: 0.4px;
+  line-height: 1.05;
+}
+.jail-check-head small {
+  color: var(--ink-soft);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+.jail-check .jail-action {
+  margin-top: 7px;
+}
+#jail-check-fill {
+  background: var(--coral);
+}
+.jail-shakedown {
+  margin-bottom: 8px;
+  padding: 7px 9px;
+  border: 2.5px solid var(--ink);
+  border-radius: 12px;
+  background: #ffd4da;
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1.3;
+  text-align: center;
+}
+.jail-shakedown span {
+  color: var(--coral);
+  font-family: var(--display);
+  font-size: 15px;
+}
+@keyframes jailCheckPop {
+  from {
+    transform: scale(0.96);
+    opacity: 0.5;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
 }
 
 /* ------------------------------------------------------------------ dossier */
@@ -2896,6 +3191,49 @@ body.touch #interact-hint kbd {
   #jail-overlay {
     padding: 8px 8px calc(10px + env(safe-area-inset-bottom));
     background: linear-gradient(180deg, rgba(16, 11, 32, 0.6), rgba(16, 11, 32, 0) 22%, rgba(16, 11, 32, 0) 42%, rgba(16, 11, 32, 0.6) 100%);
+  }
+  .jail-panel {
+    max-height: calc(100dvh - 88px);
+  }
+  .tony-meter {
+    margin-bottom: 6px;
+    padding: 5px 8px 6px;
+  }
+  .tony-sub {
+    font-size: 9px;
+  }
+  .jail-check {
+    margin-bottom: 6px;
+    padding: 6px 8px 7px;
+  }
+  .jail-check-head b {
+    font-size: 15px;
+  }
+  .jail-phone-hide {
+    margin-top: 6px;
+    padding: 6px 8px;
+  }
+  .jail-sub-title {
+    font-size: 13px;
+  }
+  .jail-phone-head small {
+    font-size: 8.5px;
+  }
+  .jail-pattern {
+    min-height: 28px;
+    margin: 4px 0;
+  }
+  .pattern-arrow {
+    width: 28px;
+    height: 26px;
+    font-size: 14px;
+  }
+  .jail-dir-btn {
+    height: 37px;
+    font-size: 18px;
+  }
+  .jail-lockup-row {
+    margin-top: 7px;
   }
   .jail-top {
     gap: 5px;

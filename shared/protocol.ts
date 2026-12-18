@@ -1,4 +1,15 @@
-import type { ContractState, GuardState, JailAction, JailState, Payout } from './contracts';
+import type {
+  ContractState,
+  GuardState,
+  JailAction,
+  JailState,
+  Payout,
+  PhoneDir,
+  PhoneHideStatus,
+  TonyCheckKind,
+  TonyMood,
+} from './contracts';
+import type { AreaId } from './map';
 
 export interface ClientInput {
   dx: number;
@@ -11,6 +22,8 @@ export type ActionKind =
   | 'interact'
   | 'stash_phone'
   | 'grab_key'
+  | 'phone_step'
+  | 'act_natural'
   | 'escape_duct'
   | 'escape_key'
   | 'escape_phone';
@@ -18,7 +31,7 @@ export type ActionKind =
 export type ClientMessage =
   | { type: 'join'; name: string; room: string; agentId?: string }
   | { type: 'input'; input: ClientInput }
-  | { type: 'action'; kind: ActionKind }
+  | { type: 'action'; kind: ActionKind; direction?: PhoneDir }
   | { type: 'next_contract' };
 
 export interface PlayerSnapshot {
@@ -26,6 +39,7 @@ export interface PlayerSnapshot {
   name: string;
   agentId: string;
   color: string;
+  area: AreaId;
   x: number;
   z: number;
   yaw: number;
@@ -39,6 +53,7 @@ export interface PlayerSnapshot {
 
 export interface NpcSnapshot {
   id: string;
+  area: AreaId;
   x: number;
   z: number;
   yaw: number;
@@ -48,6 +63,7 @@ export interface NpcSnapshot {
 
 export interface GuardSnapshot {
   id: string;
+  area: AreaId;
   x: number;
   z: number;
   yaw: number;
@@ -56,6 +72,7 @@ export interface GuardSnapshot {
 
 export interface ClueSnapshot {
   id: string;
+  area: AreaId;
   label: string;
   room: string;
   x: number;
@@ -85,6 +102,20 @@ export interface JailPrivateState {
   hasKey: boolean;
   keyTried: boolean;
   canGrabKey: boolean;
+  /* Escort phone-hide minigame */
+  phonePattern: PhoneDir[];
+  phoneStep: number;
+  phoneHideStatus: PhoneHideStatus;
+  phoneTaken: boolean;
+  /* Big Tony's suspicion and reaction checks */
+  suspicion: number;
+  guardMood: TonyMood;
+  checkActive: boolean;
+  checkKind: TonyCheckKind | null;
+  checkMs: number;
+  checkSeq: number;
+  shakedownMs: number;
+  canActNatural: boolean;
   action: JailAction | null;
   actionMs: number;
   actionProgress: number;
@@ -93,6 +124,7 @@ export interface JailPrivateState {
 }
 
 export interface PrivateState {
+  area: AreaId;
   cash: number;
   heat: number;
   chased: boolean;
@@ -102,11 +134,11 @@ export interface PrivateState {
   hasId: boolean;
   /** Player has scanned their badge and may pass the lobby turnstile. */
   lobbyAccess: boolean;
-  /** Burner phone hidden on the body, available if thrown in a cell. */
+  /** Burner phone hidden on the body during lockup, available in the cell. */
   phoneStashed: boolean;
   phoneUsed: boolean;
-  /** Milliseconds left in the "hide phone" channel, or 0 when not hiding one. */
-  stashMs: number;
+  /** Big Tony saw the hiding attempt (or booked you without the pattern) and took the burner. */
+  phoneTaken: boolean;
   jail: JailPrivateState;
   contract: ContractSnapshot;
   notice: string | null;
@@ -125,8 +157,8 @@ export interface StateMessage {
 }
 
 export type GameEvent =
-  | { type: 'event'; kind: 'eliminate'; npcId: string; byId: string; byName: string; x: number; z: number; t: number }
-  | { type: 'event'; kind: 'catch'; playerId: string; name: string; x: number; z: number; t: number }
+  | { type: 'event'; kind: 'eliminate'; npcId: string; byId: string; byName: string; area: AreaId; x: number; z: number; t: number }
+  | { type: 'event'; kind: 'catch'; playerId: string; name: string; area: AreaId; x: number; z: number; t: number }
   | { type: 'event'; kind: 'contract'; playerId: string; name: string; payout: Payout; targetName: string; t: number }
   | { type: 'event'; kind: 'join'; playerId: string; name: string; color: string; t: number }
   | { type: 'event'; kind: 'leave'; playerId: string; name: string; t: number }
@@ -141,7 +173,7 @@ export interface WelcomeMessage {
   name: string;
   agentId: string;
   color: string;
-  spawn: { x: number; z: number };
+  spawn: { x: number; z: number; area: AreaId };
   map: { cols: number; rows: number; tile: number };
   players: PlayerSnapshot[];
 }
