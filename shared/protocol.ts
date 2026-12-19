@@ -22,16 +22,20 @@ export type ActionKind =
   | 'interact'
   | 'stash_phone'
   | 'grab_key'
+  | 'jail_key'
   | 'phone_step'
   | 'act_natural'
   | 'escape_duct'
   | 'escape_key'
-  | 'escape_phone';
+  | 'escape_phone'
+  | 'escape_bribe'
+  | 'give_up';
 
 export type ClientMessage =
   | { type: 'join'; name: string; room: string; agentId?: string }
   | { type: 'input'; input: ClientInput }
   | { type: 'action'; kind: ActionKind; direction?: PhoneDir }
+  | { type: 'select_mission'; missionId: string }
   | { type: 'next_contract' };
 
 export interface PlayerSnapshot {
@@ -98,10 +102,10 @@ export interface JailPrivateState {
   phase: JailState;
   cellId: string;
   lockupMs: number;
-  keyWindowMs: number;
+  /* Cell keys: Big Tony keeps them on his belt and only drops off in the cell. */
   hasKey: boolean;
-  keyTried: boolean;
-  canGrabKey: boolean;
+  tonyAsleep: boolean;
+  sleepMs: number;
   /* Escort phone-hide minigame */
   phonePattern: PhoneDir[];
   phoneStep: number;
@@ -119,9 +123,56 @@ export interface JailPrivateState {
   action: JailAction | null;
   actionMs: number;
   actionProgress: number;
+  canStealKey: boolean;
   canUseKey: boolean;
   canUsePhone: boolean;
+  canBribe: boolean;
+  bribeCost: number;
 }
+
+export interface MissionSnapshot {
+  id: string;
+  order: number;
+  name: string;
+  codename: string;
+  difficulty: number;
+  difficultyLabel: string;
+  brief: string;
+  targetArea: AreaId;
+  mystery: boolean;
+  clueCount: number;
+  payoutScale: number;
+  triesMax: number;
+  triesLeft: number;
+  attempt: number;
+}
+
+export interface MissionBoardItem {
+  id: string;
+  order: number;
+  name: string;
+  codename: string;
+  difficulty: number;
+  difficultyLabel: string;
+  brief: string;
+  targetArea: AreaId;
+  mystery: boolean;
+  clueCount: number;
+  tries: number;
+  payoutScale: number;
+  unlocked: boolean;
+  completed: boolean;
+  current: boolean;
+}
+
+export type ResultState = Payout & {
+  targetName: string;
+  timeSeconds: number;
+  seq: number;
+  failed?: boolean;
+  reason?: string;
+  missionName?: string;
+};
 
 export interface PrivateState {
   area: AreaId;
@@ -141,9 +192,11 @@ export interface PrivateState {
   phoneTaken: boolean;
   jail: JailPrivateState;
   contract: ContractSnapshot;
+  mission: MissionSnapshot;
+  missions: MissionBoardItem[];
   notice: string | null;
   noticeSeq: number;
-  result: (Payout & { targetName: string; timeSeconds: number; seq: number }) | null;
+  result: ResultState | null;
 }
 
 export interface StateMessage {
@@ -158,12 +211,23 @@ export interface StateMessage {
 
 export type GameEvent =
   | { type: 'event'; kind: 'eliminate'; npcId: string; byId: string; byName: string; area: AreaId; x: number; z: number; t: number }
-  | { type: 'event'; kind: 'catch'; playerId: string; name: string; area: AreaId; x: number; z: number; t: number }
+  | {
+      type: 'event';
+      kind: 'catch';
+      playerId: string;
+      name: string;
+      area: AreaId;
+      x: number;
+      z: number;
+      mode: 'reset' | 'arrested';
+      triesLeft: number;
+      t: number;
+    }
   | { type: 'event'; kind: 'contract'; playerId: string; name: string; payout: Payout; targetName: string; t: number }
   | { type: 'event'; kind: 'join'; playerId: string; name: string; color: string; t: number }
   | { type: 'event'; kind: 'leave'; playerId: string; name: string; t: number }
   | { type: 'event'; kind: 'alarm'; playerId: string; name: string; t: number }
-  | { type: 'event'; kind: 'escape'; playerId: string; name: string; method: JailAction; t: number }
+  | { type: 'event'; kind: 'escape'; playerId: string; name: string; method: Exclude<JailAction, 'steal'>; t: number }
   | { type: 'event'; kind: 'bark'; guardId: string; text: string; t: number };
 
 export interface WelcomeMessage {

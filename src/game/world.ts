@@ -270,6 +270,7 @@ export class OfficeWorld {
     this.buildSofas();
     this.buildTallFurniture();
     this.buildPlants();
+    this.buildExtraDetails();
     if (this.outdoors) this.buildExteriorProps();
     if (area === 'ground') {
       this.buildEntryCheckpoint();
@@ -494,7 +495,7 @@ export class OfficeWorld {
       this.circleRug(40, 45, 2.9, '#35c2b5', 0.012);
       this.circleRug(40, 45, 2.4, '#fff6e3', 0.018);
       this.circleRug(40, 45, 1.8, '#ffcc4d', 0.024);
-    } else {
+    } else if (this.area === 'floor3') {
       this.rug(40, 26, 72, 1.5, 0.7, '#60a5fa', 0.012);
       this.rug(40, 26, 71, 0.75, 0.36, '#bfdbfe', 0.016);
       this.rug(66, 12.6, 14.5, 4.4, 0.9, '#2f8f9d', 0.012);
@@ -503,6 +504,38 @@ export class OfficeWorld {
       this.circleRug(40, 45, 2.9, '#a855f7', 0.012);
       this.circleRug(40, 45, 2.4, '#fff6e3', 0.018);
       this.circleRug(40, 45, 1.8, '#ffcc4d', 0.024);
+    } else if (this.area === 'floor4') {
+      // Cyber floor: neon teal runner, violet robotics lab, warm foyer rings.
+      this.rug(40, 26, 72, 1.5, 0.7, '#0f766e', 0.012);
+      this.rug(40, 26, 71, 0.75, 0.36, '#5eead4', 0.016);
+      this.rug(40, 12.6, 15, 4.3, 0.9, '#5b21b6', 0.012);
+      this.rug(40, 12.6, 14.1, 3.5, 0.7, '#c4b5fd', 0.017);
+      this.rug(66, 34, 14, 4.2, 0.9, '#0e7490', 0.012);
+      this.rug(14, 34, 13, 4.0, 0.8, '#334155', 0.012);
+      this.rug(14, 34, 12.1, 3.2, 0.6, '#94a3b8', 0.017);
+      this.rug(66, 12.6, 14.5, 4.4, 0.9, '#b91c1c', 0.012);
+      this.rug(66, 12.6, 13.6, 3.6, 0.7, '#fecaca', 0.017);
+      this.circleRug(40, 45, 2.9, '#0891b2', 0.012);
+      this.circleRug(40, 45, 2.4, '#ecfeff', 0.018);
+      this.circleRug(40, 45, 1.8, '#22d3ee', 0.024);
+    } else {
+      // Sky Vault: black-and-gold luxury with a red carpet down the centre aisle.
+      this.rug(40, 26, 72, 1.5, 0.7, '#7c2d12', 0.012);
+      this.rug(40, 26, 71, 0.75, 0.36, '#fbbf24', 0.016);
+      this.rug(40, 39, 4.4, 13, 0.5, '#7f1d1d', 0.011);
+      this.rug(40, 39, 3.6, 12.2, 0.35, '#dc2626', 0.014);
+      this.rug(40, 39, 0.6, 12.0, 0.28, '#fde68a', 0.018);
+      this.rug(40, 12.6, 15, 4.3, 0.9, '#1e3a8a', 0.012);
+      this.rug(40, 12.6, 14.1, 3.5, 0.7, '#93c5fd', 0.017);
+      this.rug(66, 34, 14, 4.2, 0.9, '#78350f', 0.012);
+      this.rug(66, 34, 13.1, 3.4, 0.7, '#fcd34d', 0.017);
+      this.rug(14, 34, 13, 4.0, 0.8, '#312e81', 0.012);
+      this.rug(14, 34, 12.1, 3.2, 0.6, '#a5b4fc', 0.017);
+      this.rug(66, 12.6, 14.5, 4.4, 0.9, '#0f172a', 0.012);
+      this.rug(66, 12.6, 13.6, 3.6, 0.7, '#f59e0b', 0.017);
+      this.circleRug(40, 45, 3.1, '#92400e', 0.012);
+      this.circleRug(40, 45, 2.55, '#fff6e3', 0.018);
+      this.circleRug(40, 45, 1.95, '#fbbf24', 0.024);
     }
   }
 
@@ -549,7 +582,7 @@ export class OfficeWorld {
       this.floorDecal('LOUNGE', 14, 40.5, 3.6, '#4a2d7a', 0.36);
       this.floorDecal('ARCHIVE', 66, 40.5, 3.8, '#5a3a1e', 0.36);
       this.floorDecal('FLOOR 2', 40, 41.0, 3.0, '#3a2e5f', 0.5, 0.031);
-    } else {
+    } else if (this.area === 'floor3') {
       this.floorDecal('R&D LAB', 14, 4.6, 3.6, '#1e5f78', 0.4);
       this.floorDecal('EXECUTIVE', 40, 4.6, 3.8, '#4a2d7a', 0.38);
       this.floorDecal('SKY BOARDROOM', 66, 4.6, 4.2, '#1e4b7a', 0.34);
@@ -559,6 +592,26 @@ export class OfficeWorld {
       this.floorDecal('VAULT', 14, 40.5, 3.6, '#5a3a1e', 0.36);
       this.floorDecal('BREAK ROOM', 66, 40.5, 3.8, '#7a3b2e', 0.38);
       this.floorDecal('FLOOR 3', 40, 41.0, 3.0, '#3a2e5f', 0.5, 0.031);
+    } else if (this.area === 'floor4') {
+      this.floorDecal('DATA CENTER', 14, 4.6, 3.4, '#0f4c5c', 0.4);
+      this.floorDecal('ROBOTICS LAB', 40, 4.6, 3.8, '#4c1d95', 0.38);
+      this.floorDecal('FORENSICS', 66, 4.6, 3.8, '#7f1d1d', 0.34);
+      this.floorDecal('HOLO STUDIO', 14, 30.5, 3.6, '#155e75', 0.36);
+      this.floorDecal('WAR ROOM', 40, 30.5, 3.8, '#1e3a8a', 0.34);
+      this.floorDecal('SERVER FARM', 66, 30.5, 3.8, '#0f4c5c', 0.36);
+      this.floorDecal('ARCHIVE', 14, 40.5, 3.4, '#5a3a1e', 0.36);
+      this.floorDecal('FLOOR 4', 40, 41.0, 3.0, '#164e63', 0.5, 0.031);
+      this.floorDecal('CANTEEN', 66, 40.5, 3.6, '#7a3b2e', 0.36);
+    } else {
+      this.floorDecal('EXEC SUITE', 14, 4.6, 3.4, '#4a2d7a', 0.4);
+      this.floorDecal('SKY BOARDROOM', 40, 4.6, 3.8, '#1e4b7a', 0.36);
+      this.floorDecal('SKY VAULT', 66, 4.6, 3.8, '#78350f', 0.38);
+      this.floorDecal('SKY LOUNGE', 14, 30.5, 3.6, '#4a2d7a', 0.36);
+      this.floorDecal('ATRIUM', 40, 30.5, 3.8, '#1f6b46', 0.32);
+      this.floorDecal('SECURITY', 66, 30.5, 3.6, '#2a3357', 0.36);
+      this.floorDecal('ARCHIVE', 14, 40.5, 3.4, '#5a3a1e', 0.36);
+      this.floorDecal('FLOOR 5', 40, 41.0, 3.0, '#78350f', 0.52, 0.031);
+      this.floorDecal('SKY KITCHEN', 66, 40.5, 3.8, '#7a3b2e', 0.36);
     }
   }
 
@@ -637,11 +690,21 @@ export class OfficeWorld {
       this.poster('FINANCE', 'NUMBERS NEVER LIE', '#3dd6c6', '#241c3a', '#fff1d6', 30, 1.48, 24.04, 1.5, 1.75);
       this.poster('COMPLY', 'OR AT LEAST LOOK LIKE IT', '#ff5d73', '#fff6e3', '#ffcc33', 53, 1.48, 24.04, 1.5, 1.75);
       this.poster('TEAM', 'SYNERGY STARTS UPSTAIRS', '#7a5cff', '#ffcc33', '#ff8e72', 72, 1.48, 24.04, 1.5, 1.75);
-    } else {
+    } else if (this.area === 'floor3') {
       this.poster('INNOVATE', 'BREAK THINGS. THEN FILE IT.', '#3dd6c6', '#241c3a', '#fff1d6', 10, 1.48, 24.04, 1.5, 1.75);
       this.poster('VISION', 'THE CORNER OFFICE AWAITS', '#ffcc33', '#241c3a', '#ff8e72', 30, 1.48, 24.04, 1.5, 1.75);
       this.poster('SKY', 'ABOVE THE PAPERWORK', '#7a5cff', '#ffcc33', '#3dd6c6', 53, 1.48, 24.04, 1.5, 1.75);
       this.poster('R&D', 'DISRUPT YOUR COWORKERS', '#ff5d73', '#fff6e3', '#ffcc33', 72, 1.48, 24.04, 1.5, 1.75);
+    } else if (this.area === 'floor4') {
+      this.poster('CYBER', 'TRUST NO FIREWALL', '#0ea5e9', '#241c3a', '#7df9ff', 10, 1.48, 24.04, 1.5, 1.75);
+      this.poster('ROBOTICS', 'IT WAS THE ROBOT', '#7c3aed', '#fff6e3', '#ffcc33', 30, 1.48, 24.04, 1.5, 1.75);
+      this.poster('CLEARANCE', 'FOUR EYES ARE BETTER', '#14b8a6', '#241c3a', '#fff1d6', 53, 1.48, 24.04, 1.5, 1.75);
+      this.poster('UPLOAD', 'YOUR SOUL, BACKED UP', '#ff5d73', '#fff6e3', '#7df9ff', 72, 1.48, 24.04, 1.5, 1.75);
+    } else {
+      this.poster('SKY VAULT', 'ABOVE THE LAW', '#f59e0b', '#241c3a', '#fff1d6', 10, 1.48, 24.04, 1.5, 1.75);
+      this.poster('GOLD', 'WORTH ITS WEIGHT', '#1e3a8a', '#ffcc33', '#fbbf24', 30, 1.48, 24.04, 1.5, 1.75);
+      this.poster('SKYFALL', "DON'T LOOK DOWN", '#dc2626', '#fff6e3', '#fde68a', 53, 1.48, 24.04, 1.5, 1.75);
+      this.poster('LEGACY', 'BUILT ON SECRETS', '#3b2a7a', '#fde68a', '#fbbf24', 72, 1.48, 24.04, 1.5, 1.75);
     }
   }
 
@@ -1177,6 +1240,309 @@ export class OfficeWorld {
       }
     }
     void count;
+  }
+
+  // ------------------------------------------------------- extra floor details
+
+  private wallClock(x: number, y: number, z: number): void {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    this.group.add(g);
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.08, 24), toonMat('#2a2238'));
+    rim.rotation.x = Math.PI / 2;
+    g.add(rim);
+    const face = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.04, 24), toonMat('#fff6e3'));
+    face.rotation.x = Math.PI / 2;
+    face.position.z = 0.055;
+    g.add(face);
+    box(g, 0.035, 0.19, 0.02, '#2a2238', 0, 0.07, 0.085, { rz: 0.35, cast: false });
+    box(g, 0.16, 0.035, 0.02, '#ff5d73', 0.065, -0.01, 0.087, { rz: 0.55, cast: false });
+    sphere(g, 0.04, '#ffcc33', 0, 0, 0.09, 1, 1, 0.5, false);
+  }
+
+  private wallExtinguisher(x: number): void {
+    const g = new THREE.Group();
+    g.position.set(x, 0, 24.02);
+    this.group.add(g);
+    box(g, 0.34, 0.78, 0.05, '#fff6e3', 0, 0.82, 0.02, { cast: false });
+    cylinder(g, 0.12, 0.14, 0.58, '#e63946', 0, 0.82, 0.16, 12);
+    cylinder(g, 0.055, 0.055, 0.14, '#2a2238', 0, 1.16, 0.16, 8);
+    box(g, 0.07, 0.07, 0.22, '#2a2238', 0, 1.1, 0.27, { cast: false });
+    box(g, 0.34, 0.16, 0.03, '#ff5d73', 0, 1.34, 0.04, { cast: false });
+  }
+
+  private hangingLamp(x: number, z: number, bulb = '#fff2b8'): void {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    this.group.add(g);
+    cylinder(g, 0.025, 0.025, 0.86, '#2a2238', 0, 3.42, 0, 6);
+    const shade = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.32, 16, 1, true), toonMat('#2f2b47'));
+    shade.position.y = 2.94;
+    shade.castShadow = true;
+    g.add(shade);
+    const glow = new THREE.Mesh(
+      new THREE.SphereGeometry(0.13, 12, 10),
+      new THREE.MeshBasicMaterial({ color: bulb, toneMapped: false }),
+    );
+    glow.position.y = 2.8;
+    g.add(glow);
+  }
+
+  private addCabinetTopper(comp: Comp, rand: () => number): void {
+    const cx = ((comp.minC + comp.maxC + 1) * TILE) / 2;
+    const cz = ((comp.minR + comp.maxR + 1) * TILE) / 2;
+    const w = (comp.maxC - comp.minC + 1) * TILE;
+    const zone = this.zone(comp.minC, comp.minR);
+    const g = new THREE.Group();
+    this.group.add(g);
+    const side = rand() > 0.5 ? 1 : -1;
+    const px = cx + side * Math.min(1.25, w * 0.24);
+
+    if (zone === 'server' || zone === 'rnd') {
+      if (this.area === 'floor3' && zone === 'rnd') {
+        // Model rocket on the R&D racks.
+        const by = 2.16;
+        cylinder(g, 0.05, 0.05, 0.18, '#cbd5e1', px, by, cz, 8);
+        cylinder(g, 0.13, 0.16, 0.46, '#f8fafc', px, by + 0.34, cz, 12);
+        const nose = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.3, 12), toonMat('#ff4058'));
+        nose.position.set(px, by + 0.72, cz);
+        nose.castShadow = true;
+        g.add(nose);
+        for (const s of [-1, 1]) box(g, 0.04, 0.28, 0.2, '#ff4058', px + s * 0.18, by + 0.28, cz);
+        glowBox(g, 0.09, 0.09, 0.03, '#ffcc33', px, by + 0.36, cz + 0.16);
+      } else if (this.area === 'floor4' && zone === 'rnd') {
+        // Miniature robot arm mounted on a robotics lab rack.
+        const by = 2.17;
+        cylinder(g, 0.17, 0.22, 0.14, '#334155', px, by + 0.07, cz, 12);
+        box(g, 0.12, 0.44, 0.12, '#f97316', px, by + 0.32, cz, { rz: 0.32 });
+        box(g, 0.1, 0.4, 0.1, '#fb923c', px + 0.27, by + 0.62, cz, { rz: -0.58 });
+        const claw = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.035, 6, 12, Math.PI), toonMat('#e2e8f0'));
+        claw.position.set(px + 0.47, by + 0.55, cz);
+        claw.rotation.z = 1.1;
+        g.add(claw);
+        sphere(g, 0.055, '#7df9ff', px + 0.47, by + 0.55, cz, 1, 1, 1, false);
+      } else {
+        // Server rack sensor dome + antenna + status light.
+        const by = 2.16;
+        cylinder(g, 0.03, 0.03, 0.42, '#94a3b8', px, by + 0.21, cz, 6);
+        sphere(g, 0.09, '#7df9ff', px, by + 0.46, cz, 1, 0.8, 1, false);
+        const dish = new THREE.Mesh(new THREE.SphereGeometry(0.19, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), toonMat('#e2e8f0'));
+        dish.position.set(px - side * 0.55, by + 0.08, cz);
+        dish.rotation.x = Math.PI;
+        g.add(dish);
+      }
+      return;
+    }
+
+    if (zone === 'exec' || zone === 'exec3' || zone === 'skylounge' || zone === 'lounge') {
+      const by = zone === 'exec' || zone === 'exec3' ? 2.11 : 1.92;
+      if (this.area === 'floor5') {
+        // Gold globe trophy for the Sky Vault suites.
+        cylinder(g, 0.13, 0.16, 0.08, '#78350f', px, by + 0.04, cz, 12);
+        cylinder(g, 0.03, 0.03, 0.16, '#b45309', px, by + 0.16, cz, 8);
+        sphere(g, 0.2, '#fbbf24', px, by + 0.35, cz, 1, 0.95, 1);
+        const band = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.025, 6, 18), toonMat('#7c2d12'));
+        band.position.set(px, by + 0.35, cz);
+        band.rotation.y = 0.4;
+        g.add(band);
+      } else {
+        const colors = ['#ffcc33', '#3dd6c6', '#ff8e72', '#a78bfa'];
+        const c = colors[Math.floor(rand() * colors.length)]!;
+        cylinder(g, 0.08, 0.13, 0.16, '#2a2238', px, by + 0.08, cz, 10);
+        cylinder(g, 0.035, 0.035, 0.26, '#ffcc33', px, by + 0.28, cz, 8);
+        sphere(g, 0.13, c, px, by + 0.47, cz, 1, 1, 1, false);
+      }
+      return;
+    }
+
+    if (zone === 'records' || zone === 'compliance' || zone === 'legal' || zone === 'vault' || zone === 'archive') {
+      const by = 2.14;
+      const cols = ['#d9a066', '#c98a5a', '#e7c9a0', '#b97a4a'];
+      for (let i = 0; i < 2; i++) {
+        const bw = 0.46 + rand() * 0.2;
+        box(g, bw, 0.24 + rand() * 0.1, 0.5, cols[Math.floor(rand() * cols.length)]!, px + (i - 0.5) * 0.5, by + 0.13, cz + (rand() - 0.5) * 0.2, { ry: (rand() - 0.5) * 0.4 });
+      }
+      box(g, 0.06, 0.1, 0.06, '#fff6e3', px - 0.16, by + 0.27, cz + 0.22, { cast: false });
+      return;
+    }
+
+    if (zone === 'break' || zone === 'break3') return;
+
+    if (zone === 'security') {
+      const by = 2.16;
+      cylinder(g, 0.03, 0.03, 0.28, '#94a3b8', px, by + 0.14, cz, 6);
+      box(g, 0.3, 0.16, 0.2, '#2a2238', px + side * 0.16, by + 0.3, cz, { cast: false });
+      sphere(g, 0.07, '#ff4058', px + side * 0.31, by + 0.26, cz, 1, 1, 1, false);
+      return;
+    }
+
+    // Generic storage cabinet: cardboard box + trailing desk plant.
+    const by = 1.93;
+    box(g, 0.52, 0.36, 0.46, '#d9a066', px, by + 0.18, cz, { ry: 0.18 });
+    box(g, 0.54, 0.06, 0.48, '#f1c892', px, by + 0.38, cz, { ry: 0.18, cast: false });
+    cylinder(g, 0.09, 0.08, 0.14, '#e07a5f', cx - side * 0.7, by + 0.07, cz, 8);
+    const leaf = new THREE.Mesh(new THREE.IcosahedronGeometry(0.16, 1), toonMat('#42d17a'));
+    leaf.position.set(cx - side * 0.7, by + 0.26, cz);
+    g.add(leaf);
+  }
+
+  private addTableExtra(comp: Comp): void {
+    const w = (comp.maxC - comp.minC + 1) * TILE;
+    const d = (comp.maxR - comp.minR + 1) * TILE;
+    const cx = ((comp.minC + comp.maxC + 1) * TILE) / 2;
+    const cz = ((comp.minR + comp.maxR + 1) * TILE) / 2;
+    const zone = this.zone(comp.minC, comp.minR);
+    const g = new THREE.Group();
+    this.group.add(g);
+    const px = cx + w / 2 - Math.min(0.8, w * 0.2);
+    const pz = cz + d * 0.3;
+
+    if (this.area === 'floor4' && (zone === 'rnd' || zone === 'boardroom' || zone === 'studio' || zone === 'foyer')) {
+      // Hologram emitter with a floating projection cone.
+      cylinder(g, 0.16, 0.2, 0.1, '#1e293b', px, TOP + 0.05, pz, 12);
+      glowBox(g, 0.22, 0.025, 0.22, '#22d3ee', px, TOP + 0.11, pz);
+      const cone = new THREE.Mesh(
+        new THREE.ConeGeometry(0.3, 0.62, 14, 1, true),
+        flatMat('#7df9ff', { transparent: true, opacity: 0.26 }),
+      );
+      cone.position.set(px, TOP + 0.45, pz);
+      g.add(cone);
+      const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.12, 0), new THREE.MeshBasicMaterial({ color: '#7df9ff', toneMapped: false }));
+      gem.position.set(px, TOP + 0.5, pz);
+      g.add(gem);
+      this.blinkers.push({ mesh: gem, phase: px, speed: 2.4 });
+      return;
+    }
+
+    if (this.area === 'floor5') {
+      // Champagne bucket + bottle on the sky tables.
+      cylinder(g, 0.21, 0.16, 0.3, '#cbd5e1', px, TOP + 0.15, pz, 14);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.025, 6, 16), toonMat('#e2e8f0'));
+      rim.rotation.x = Math.PI / 2;
+      rim.position.set(px, TOP + 0.3, pz);
+      g.add(rim);
+      cylinder(g, 0.06, 0.075, 0.34, '#1f2937', px, TOP + 0.42, pz, 10, { rz: 0.28 });
+      cylinder(g, 0.05, 0.06, 0.1, '#fbbf24', px + 0.13, TOP + 0.59, pz, 8, { rz: 0.28 });
+      const flute = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.26, 10, 1, true), toonMat('#e0f2fe'));
+      flute.position.set(px - 0.34, TOP + 0.13, pz + 0.06);
+      flute.rotation.z = -0.22;
+      g.add(flute);
+      return;
+    }
+
+    if (this.area === 'floor2' || this.area === 'floor3') {
+      // Binder stack + desk fan / pen cup for extra life on the office tables.
+      const colors = this.area === 'floor2' ? ['#1d4ed8', '#f59e0b', '#e5e7eb'] : ['#7c3aed', '#14b8a6', '#f59e0b'];
+      for (let i = 0; i < 3; i++) {
+        box(g, 0.46, 0.075, 0.34, colors[i % colors.length]!, px, TOP + 0.04 + i * 0.075, pz, { ry: (i - 1) * 0.18 });
+      }
+      if (zone === 'boardroom' || zone === 'skyboard' || zone === 'exec' || zone === 'exec3') {
+        cylinder(g, 0.09, 0.08, 0.26, '#2a2238', cx - w / 2 + 0.8, TOP + 0.13, cz + d * 0.28, 10);
+        const dish = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.03, 6, 14), toonMat('#cbd5e1'));
+        dish.position.set(cx - w / 2 + 0.8, TOP + 0.33, cz + d * 0.28);
+        g.add(dish);
+      }
+    }
+  }
+
+  private buildCyberExtras(): void {
+    // Cyan guide strips down the corridor + overhead conduit trays.
+    for (const z of [24.35, 27.65]) glowBox(this.group, 68, 0.02, 0.08, '#22d3ee', 40, 0.05, z, 0.7);
+    for (const z of [25.35, 26.65]) {
+      box(this.group, 66, 0.05, 0.14, '#1e293b', 40, 2.36, z, { cast: false });
+      for (let x = 10; x <= 70; x += 6) glowBox(this.group, 0.35, 0.06, 0.1, x % 12 === 4 ? '#ff8e72' : '#22d3ee', x, 2.32, z, 0.85);
+    }
+    // Wall-mounted diagnostic displays in the foyer.
+    for (const [x, z, ry] of [[26.08, 42, Math.PI / 2], [53.92, 42, -Math.PI / 2]] as const) {
+      const screen = box(this.group, 1.5, 0.95, 0.08, '#0f172a', x, 1.6, z, { ry, cast: false });
+      void screen;
+      glowBox(this.group, 0.06, 0.78, 1.3, '#7df9ff', x + (ry > 0 ? 0.05 : -0.05), 1.6, z, 0.35);
+    }
+  }
+
+  private buildSkyExtras(): void {
+    // Velvet-rope stanchions flanking the red carpet in the foyer.
+    for (const x of [36.2, 43.8]) {
+      for (const z of [35.4, 39.0, 42.6]) {
+        cylinder(this.group, 0.045, 0.06, 1.02, '#fbbf24', x, 0.51, z, 10);
+        cylinder(this.group, 0.19, 0.22, 0.08, '#78350f', x, 0.04, z, 12);
+        sphere(this.group, 0.1, '#fde68a', x, 1.06, z, 1, 1, 1, false);
+      }
+      cylinder(this.group, 0.04, 0.04, 3.3, '#b91c1c', x, 0.96, 37.2, 8, { rx: Math.PI / 2 });
+      cylinder(this.group, 0.04, 0.04, 3.3, '#b91c1c', x, 0.96, 40.8, 8, { rx: Math.PI / 2 });
+    }
+    // Chandelier over the foyer round rug.
+    const ch = new THREE.Group();
+    ch.position.set(40, 0, 45);
+    this.group.add(ch);
+    cylinder(ch, 0.035, 0.035, 0.9, '#b45309', 0, 3.75, 0, 8);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.65, 0.055, 8, 28), toonMat('#fbbf24'));
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 3.3;
+    ch.add(ring);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      cylinder(ch, 0.03, 0.035, 0.26, '#fff6e3', Math.cos(a) * 0.65, 3.42, Math.sin(a) * 0.65, 8);
+      const flame = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), new THREE.MeshBasicMaterial({ color: '#fde68a', toneMapped: false }));
+      flame.position.set(Math.cos(a) * 0.65, 3.6, Math.sin(a) * 0.65);
+      ch.add(flame);
+    }
+    sphere(ch, 0.16, '#fbbf24', 0, 3.15, 0, 1, 1.2, 1, false);
+    // Giant gold vault door on the north wall of the Sky Vault room.
+    const vd = new THREE.Group();
+    vd.position.set(64, 1.25, 2.04);
+    this.group.add(vd);
+    const door = new THREE.Mesh(new THREE.CylinderGeometry(0.86, 0.86, 0.16, 32), toonMat('#b45309'));
+    door.rotation.x = Math.PI / 2;
+    vd.add(door);
+    const doorRing = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.07, 8, 28), toonMat('#fbbf24'));
+    doorRing.position.z = 0.1;
+    vd.add(doorRing);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.1, 16), toonMat('#7c2d12'));
+    hub.rotation.x = Math.PI / 2;
+    hub.position.z = 0.14;
+    vd.add(hub);
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      box(vd, 0.08, 0.62, 0.05, '#fde68a', Math.cos(a) * 0.38, Math.sin(a) * 0.38, 0.15, { rz: a - Math.PI / 2, cast: false });
+    }
+    box(vd, 1.9, 0.08, 0.12, '#fbbf24', 0, 1.05, 0.04, { cast: false });
+    box(vd, 1.9, 0.08, 0.12, '#fbbf24', 0, -1.05, 0.04, { cast: false });
+  }
+
+  private buildExtraDetails(): void {
+    if (this.outdoors) return;
+    const area = this.area;
+    for (const x of [20, 42, 63]) this.wallClock(x, 2.0, 24.07);
+    for (const x of [5, 46.5, 67]) this.wallExtinguisher(x);
+    this.hangingLamp(16, 26);
+    this.hangingLamp(40, 26);
+    this.hangingLamp(64, 26);
+
+    const titles: Record<Exclude<AreaId, 'ground'>, [string, string, string, string, string]> = {
+      floor2: ['FLOOR 2', 'LEGAL & FINANCE', '#ffcc33', '#241c3a', '#3dd6c6'],
+      floor3: ['FLOOR 3', 'EXECUTIVE & R&D', '#a78bfa', '#241c3a', '#ffcc33'],
+      floor4: ['FLOOR 4', 'CYBER & ROBOTICS', '#0e7490', '#ecfeff', '#ff8e72'],
+      floor5: ['FLOOR 5', 'SKY VAULT', '#f59e0b', '#241c3a', '#ff4058'],
+    };
+    if (area !== 'ground') {
+      const t = titles[area];
+      const sign = this.makeSignPlane(t[0], t[1], t[2], t[3], t[4]);
+      sign.position.set(52, 2.06, 27.95);
+      sign.rotation.y = Math.PI;
+      sign.scale.set(1.05, 0.55, 1);
+      this.group.add(sign);
+    }
+
+    let ci = 0;
+    for (const comp of this.componentsOf('c')) {
+      ci++;
+      this.addCabinetTopper(comp, rng(ci * 67 + area.length * 19 + 3));
+    }
+    for (const comp of this.componentsOf('t')) this.addTableExtra(comp);
+
+    if (area === 'floor4') this.buildCyberExtras();
+    if (area === 'floor5') this.buildSkyExtras();
   }
 
   // --------------------------------------------------------- entry checkpoint
@@ -1822,8 +2188,17 @@ export class OfficeWorld {
       }
       this.group.add(g);
 
-      const accent = tp.destArea === 'floor2' ? '#ffcc33' : tp.destArea === 'floor3' ? '#a78bfa' : '#3dd6c6';
-      const bg = tp.destArea === 'floor2' ? '#ffcc33' : tp.destArea === 'floor3' ? '#a78bfa' : '#3dd6c6';
+      const accent =
+        tp.destArea === 'ground'
+          ? '#35c2b5'
+          : tp.destArea === 'floor2'
+            ? '#ffcc33'
+            : tp.destArea === 'floor3'
+              ? '#a78bfa'
+              : tp.destArea === 'floor4'
+                ? '#ff8e72'
+                : '#ff4058';
+      const bg = accent;
       const fg = '#241c3a';
       // Door recess, frame, and sliding panels.
       box(g, 2.25, 2.5, 0.2, '#2a2148', 0, 1.25, 0.06);

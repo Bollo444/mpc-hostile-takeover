@@ -152,7 +152,16 @@ export class Minimap {
       if (tp.area !== area) continue;
       const tx = tp.x / TILE;
       const tz = tp.z / TILE;
-      ctx.fillStyle = tp.destArea === 'ground' ? '#35c2b5' : tp.destArea === 'floor2' ? '#ffcc33' : '#a78bfa';
+      ctx.fillStyle =
+        tp.destArea === 'ground'
+          ? '#35c2b5'
+          : tp.destArea === 'floor2'
+            ? '#ffcc33'
+            : tp.destArea === 'floor3'
+              ? '#a78bfa'
+              : tp.destArea === 'floor4'
+                ? '#ff8e72'
+                : '#ff4058';
       ctx.strokeStyle = '#241c3a';
       ctx.lineWidth = 0.12;
       this.roundRect(ctx, tx - 0.42, tz - 0.34, 0.84, 0.68, 0.16);

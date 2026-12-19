@@ -13,8 +13,8 @@
  */
 export const TILE = 2;
 
-export type AreaId = 'ground' | 'floor2' | 'floor3';
-export const AREA_IDS: readonly AreaId[] = ['ground', 'floor2', 'floor3'];
+export type AreaId = 'ground' | 'floor2' | 'floor3' | 'floor4' | 'floor5';
+export const AREA_IDS: readonly AreaId[] = ['ground', 'floor2', 'floor3', 'floor4', 'floor5'];
 
 export const GROUND_ROWS: readonly string[] = [
   '################################################################',
@@ -125,6 +125,64 @@ export const FLOOR3_ROWS: readonly string[] = [
   '########################################',
 ];
 
+export const FLOOR4_ROWS: readonly string[] = [
+  '########################################',
+  '#......................................#',
+  '#..cccccc....#..p....p....#.cccc...p...#',
+  '#..c......c..#............#.c........c.#',
+  '#..c..dd..c..#..ddd...p...#............#',
+  '#............#....d...d...#.cc..tttt...#',
+  '#.p..dddd....#............#.cc..tttt...#',
+  '#....dddd....#.ss.....p...#............#',
+  '#.cc..dd..cc.#.ss.........#.pp.....pp..#',
+  '#............#......dd....#.cc......cc.#',
+  '#p..........p#p...p..p...p#p..........p#',
+  '######..###########..###########..######',
+  '#......................................#',
+  '#......................................#',
+  '######..###########..###########..######',
+  '#p..........p#..........ss#p..........p#',
+  '#..dd..dd....#..tttttt....#..cc..cc....#',
+  '#..dd..dd....#..tttttt....#..cc..cc....#',
+  '#p........p..#.s........p.#p........p..#',
+  '######..###########..###########..######',
+  '#p..........#p............p#p.........p#',
+  '#.cc....cc..#..............#.ttt...cc..#',
+  '#.cc....cc..#..............#.ttt...cc..#',
+  '#.cc....cc..#..............#....dd.....#',
+  '#..........p#p............p#.dd......p.#',
+  '########################################',
+];
+
+export const FLOOR5_ROWS: readonly string[] = [
+  '########################################',
+  '#......................................#',
+  '#.dd......dd.#..tttttt....#cccc...cc...#',
+  '#.dd......dd.#..tttttt....#c..........c#',
+  '#............#............#c...ss...c..#',
+  '#.ss......ss.#.p........p.#.cccc..cc...#',
+  '#.ss......ss.#............#............#',
+  '#............#....pppp....#...tttttt...#',
+  '#.cc......cc.#....pppp....#...tttttt...#',
+  '#.cc......cc.#............#............#',
+  '#p..........p#p..p....p..p#p..........p#',
+  '######..###########..###########..######',
+  '#......................................#',
+  '#......................................#',
+  '######..###########..###########..######',
+  '#p..........p#..........ss#p..........p#',
+  '#..dd..dd....#..tttt......#..cc..dd....#',
+  '#..dd..dd....#..tttt......#..cc..dd....#',
+  '#p........p..#.p........p.#p........p..#',
+  '######..###########..###########..######',
+  '#p..........#p............p#p.........p#',
+  '#.cc....cc..#..............#.ccc...tt..#',
+  '#.cc....cc..#..............#.ccc...tt..#',
+  '#.cc....cc..#..............#.....ss....#',
+  '#..........p#p............p#.ss......p.#',
+  '########################################',
+];
+
 const GROUND_DEF = {
   id: 'ground' as const,
   name: 'Ground Floor',
@@ -155,6 +213,26 @@ const FLOOR3_DEF = {
   rowsCount: FLOOR3_ROWS.length,
   outdoor: false,
 };
+const FLOOR4_DEF = {
+  id: 'floor4' as const,
+  name: 'Floor 4',
+  fullName: 'Floor 4 · Cyber & Robotics',
+  shortName: 'Floor 4',
+  rows: FLOOR4_ROWS,
+  cols: FLOOR4_ROWS[0]!.length,
+  rowsCount: FLOOR4_ROWS.length,
+  outdoor: false,
+};
+const FLOOR5_DEF = {
+  id: 'floor5' as const,
+  name: 'Floor 5',
+  fullName: 'Floor 5 · Sky Vault',
+  shortName: 'Floor 5',
+  rows: FLOOR5_ROWS,
+  cols: FLOOR5_ROWS[0]!.length,
+  rowsCount: FLOOR5_ROWS.length,
+  outdoor: false,
+};
 
 export interface AreaDef {
   id: AreaId;
@@ -171,6 +249,8 @@ export const AREAS: Record<AreaId, AreaDef> = {
   ground: GROUND_DEF,
   floor2: FLOOR2_DEF,
   floor3: FLOOR3_DEF,
+  floor4: FLOOR4_DEF,
+  floor5: FLOOR5_DEF,
 };
 
 /** Backwards-compatible aliases for the ground floor. */
@@ -185,7 +265,7 @@ export function areaDef(area: AreaId): AreaDef {
 }
 
 export function isAreaId(raw: unknown): raw is AreaId {
-  return raw === 'ground' || raw === 'floor2' || raw === 'floor3';
+  return raw === 'ground' || raw === 'floor2' || raw === 'floor3' || raw === 'floor4' || raw === 'floor5';
 }
 
 /** Lobby spawn tiles (col, row), in join order. Agents arrive on the ground floor lobby. */
@@ -247,7 +327,7 @@ export const TRAVEL_POINTS: readonly TravelPoint[] = [
     label: 'Elevator to Floor 2',
     destLabel: 'FLOOR 2',
     x: 51,
-    z: 63,
+    z: 61.15,
     destArea: 'floor2',
     destX: 33,
     destZ: 45,
@@ -259,8 +339,32 @@ export const TRAVEL_POINTS: readonly TravelPoint[] = [
     label: 'Elevator to Floor 3',
     destLabel: 'FLOOR 3',
     x: 51,
-    z: 67,
+    z: 63.9,
     destArea: 'floor3',
+    destX: 33,
+    destZ: 45,
+    destYaw: Math.PI,
+  },
+  {
+    id: 'ground_to_floor4',
+    area: 'ground',
+    label: 'Elevator to Floor 4',
+    destLabel: 'FLOOR 4',
+    x: 51,
+    z: 66.65,
+    destArea: 'floor4',
+    destX: 33,
+    destZ: 45,
+    destYaw: Math.PI,
+  },
+  {
+    id: 'ground_to_floor5',
+    area: 'ground',
+    label: 'Elevator to Floor 5',
+    destLabel: 'FLOOR 5',
+    x: 51,
+    z: 69.4,
+    destArea: 'floor5',
     destX: 33,
     destZ: 45,
     destYaw: Math.PI,
@@ -274,7 +378,7 @@ export const TRAVEL_POINTS: readonly TravelPoint[] = [
     z: 47,
     destArea: 'ground',
     destX: 53,
-    destZ: 63,
+    destZ: 61.15,
     destYaw: 0,
   },
   {
@@ -290,6 +394,30 @@ export const TRAVEL_POINTS: readonly TravelPoint[] = [
     destYaw: Math.PI,
   },
   {
+    id: 'floor2_to_floor4',
+    area: 'floor2',
+    label: 'Elevator to Floor 4',
+    destLabel: 'FLOOR 4',
+    x: 28.5,
+    z: 47,
+    destArea: 'floor4',
+    destX: 47,
+    destZ: 45,
+    destYaw: Math.PI,
+  },
+  {
+    id: 'floor2_to_floor5',
+    area: 'floor2',
+    label: 'Elevator to Floor 5',
+    destLabel: 'FLOOR 5',
+    x: 40,
+    z: 47,
+    destArea: 'floor5',
+    destX: 47,
+    destZ: 45,
+    destYaw: Math.PI,
+  },
+  {
     id: 'floor3_to_ground',
     area: 'floor3',
     label: 'Elevator to Ground Lobby',
@@ -298,7 +426,7 @@ export const TRAVEL_POINTS: readonly TravelPoint[] = [
     z: 47,
     destArea: 'ground',
     destX: 53,
-    destZ: 67,
+    destZ: 63.9,
     destYaw: 0,
   },
   {
@@ -310,6 +438,126 @@ export const TRAVEL_POINTS: readonly TravelPoint[] = [
     z: 47,
     destArea: 'floor2',
     destX: 47,
+    destZ: 45,
+    destYaw: Math.PI,
+  },
+  {
+    id: 'floor3_to_floor4',
+    area: 'floor3',
+    label: 'Elevator to Floor 4',
+    destLabel: 'FLOOR 4',
+    x: 40,
+    z: 47,
+    destArea: 'floor4',
+    destX: 40,
+    destZ: 45,
+    destYaw: Math.PI,
+  },
+  {
+    id: 'floor3_to_floor5',
+    area: 'floor3',
+    label: 'Elevator to Floor 5',
+    destLabel: 'FLOOR 5',
+    x: 28.5,
+    z: 47,
+    destArea: 'floor5',
+    destX: 40,
+    destZ: 45,
+    destYaw: Math.PI,
+  },
+  {
+    id: 'floor4_to_ground',
+    area: 'floor4',
+    label: 'Elevator to Ground Lobby',
+    destLabel: 'LOBBY',
+    x: 33,
+    z: 47,
+    destArea: 'ground',
+    destX: 53,
+    destZ: 66.65,
+    destYaw: 0,
+  },
+  {
+    id: 'floor4_to_floor2',
+    area: 'floor4',
+    label: 'Elevator to Floor 2',
+    destLabel: 'FLOOR 2',
+    x: 47,
+    z: 47,
+    destArea: 'floor2',
+    destX: 28.5,
+    destZ: 45,
+    destYaw: Math.PI,
+  },
+  {
+    id: 'floor4_to_floor3',
+    area: 'floor4',
+    label: 'Elevator to Floor 3',
+    destLabel: 'FLOOR 3',
+    x: 40,
+    z: 47,
+    destArea: 'floor3',
+    destX: 40,
+    destZ: 45,
+    destYaw: Math.PI,
+  },
+  {
+    id: 'floor4_to_floor5',
+    area: 'floor4',
+    label: 'Elevator to Floor 5',
+    destLabel: 'FLOOR 5',
+    x: 28.5,
+    z: 47,
+    destArea: 'floor5',
+    destX: 28.5,
+    destZ: 45,
+    destYaw: Math.PI,
+  },
+  {
+    id: 'floor5_to_ground',
+    area: 'floor5',
+    label: 'Elevator to Ground Lobby',
+    destLabel: 'LOBBY',
+    x: 33,
+    z: 47,
+    destArea: 'ground',
+    destX: 53,
+    destZ: 69.4,
+    destYaw: 0,
+  },
+  {
+    id: 'floor5_to_floor2',
+    area: 'floor5',
+    label: 'Elevator to Floor 2',
+    destLabel: 'FLOOR 2',
+    x: 47,
+    z: 47,
+    destArea: 'floor2',
+    destX: 40,
+    destZ: 45,
+    destYaw: Math.PI,
+  },
+  {
+    id: 'floor5_to_floor3',
+    area: 'floor5',
+    label: 'Elevator to Floor 3',
+    destLabel: 'FLOOR 3',
+    x: 40,
+    z: 47,
+    destArea: 'floor3',
+    destX: 28.5,
+    destZ: 45,
+    destYaw: Math.PI,
+  },
+  {
+    id: 'floor5_to_floor4',
+    area: 'floor5',
+    label: 'Elevator to Floor 4',
+    destLabel: 'FLOOR 4',
+    x: 28.5,
+    z: 47,
+    destArea: 'floor4',
+    destX: 28.5,
     destZ: 45,
     destYaw: Math.PI,
   },
@@ -753,6 +1001,22 @@ export function zoneAtTile(area: AreaId, col: number, row: number): ZoneId {
     if (row <= 14) return 'hallway';
     if (row <= 18) return col <= 12 ? 'studio' : col <= 25 ? 'atrium' : 'skylounge';
     if (col <= 11) return 'vault';
+    if (col <= 26) return 'foyer';
+    return 'break3';
+  }
+  if (area === 'floor4') {
+    if (row <= 10) return col <= 12 ? 'server' : col <= 25 ? 'rnd' : 'security';
+    if (row <= 14) return 'hallway';
+    if (row <= 18) return col <= 12 ? 'studio' : col <= 25 ? 'boardroom' : 'server';
+    if (col <= 11) return 'archive';
+    if (col <= 26) return 'foyer';
+    return 'break3';
+  }
+  if (area === 'floor5') {
+    if (row <= 10) return col <= 12 ? 'exec3' : col <= 25 ? 'skyboard' : 'vault';
+    if (row <= 14) return 'hallway';
+    if (row <= 18) return col <= 12 ? 'skylounge' : col <= 25 ? 'atrium' : 'security';
+    if (col <= 11) return 'archive';
     if (col <= 26) return 'foyer';
     return 'break3';
   }

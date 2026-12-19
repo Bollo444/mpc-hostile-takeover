@@ -9,6 +9,8 @@ export const SPEED_BONUS_PAR_SECONDS = 150;
 export interface PayoutInput {
   ghost: boolean;
   elapsedSeconds: number;
+  /** Mission payout multiplier (defaults to 1). */
+  scale?: number;
 }
 
 export interface Payout {
@@ -19,10 +21,11 @@ export interface Payout {
 }
 
 export function calculatePayout(input: PayoutInput): Payout {
-  const base = BASE_CONTRACT;
-  const ghost = input.ghost ? GHOST_BONUS : 0;
+  const scale = Math.max(0.1, input.scale ?? 1);
+  const base = Math.round(BASE_CONTRACT * scale);
+  const ghost = input.ghost ? Math.round(GHOST_BONUS * scale) : 0;
   const fastEnough = Math.max(0, 1 - Math.max(0, input.elapsedSeconds) / SPEED_BONUS_PAR_SECONDS);
-  const speed = Math.round(SPEED_BONUS_MAX * Math.min(1, fastEnough));
+  const speed = Math.round(SPEED_BONUS_MAX * scale * Math.min(1, fastEnough));
   return { base, ghost, speed, total: base + ghost + speed };
 }
 
@@ -31,22 +34,24 @@ export function formatMoney(amount: number): string {
 }
 
 export type GuardState = 'patrol' | 'suspicious' | 'chase';
-export type ContractState = 'active' | 'exfil' | 'closed';
+export type ContractState = 'active' | 'exfil' | 'closed' | 'failed';
 export type JailState = 'none' | 'lockup' | 'cell';
-export type JailAction = 'duct' | 'key' | 'phone';
+export type JailAction = 'duct' | 'key' | 'phone' | 'bribe' | 'steal';
 export type PhoneDir = 'up' | 'down' | 'left' | 'right';
 export type PhoneHideStatus = 'none' | 'pending' | 'hidden' | 'seen';
-export type TonyMood = 'calm' | 'suspicious' | 'watching' | 'shakedown';
+export type TonyMood = 'calm' | 'suspicious' | 'watching' | 'shakedown' | 'asleep';
 export type TonyCheckKind = 'cell' | 'rattle' | 'key' | 'listen';
 
 /** Basement holding cell tuning (milliseconds / percentages). */
 export const JAIL = {
-  lockupMs: 6500,
-  keyWindowMs: 3200,
+  lockupMs: 5200,
   ductMs: 4200,
   phoneMs: 3600,
   escapeGraceMs: 3200,
   keyEscapeMs: 1200,
+  keyStealMs: 1600,
+  bribeMs: 1500,
+  bribeCost: 5000,
   phonePatternLength: 3,
   guardCheckWindowMs: 2400,
   guardCheckCooldownMs: 1100,
@@ -54,7 +59,10 @@ export const JAIL = {
   guardCheckReduce: 24,
   guardCheckFailAdd: 34,
   guardShakedownMs: 2400,
+  guardAwakeMs: 5200,
+  guardSleepMs: 5400,
   keySuspicionStart: 22,
+  keyWakeSuspicionAdd: 26,
 } as const;
 
 /** Suspicion (0-100) Big Tony gains per second while an escape attempt is running. */
@@ -62,7 +70,12 @@ export const TONY_ESCAPE_SUSPICION = {
   duct: 9.5,
   key: 14,
   phone: 11,
+  bribe: 0,
+  steal: 0,
 } as const;
+
+/** How many times security can catch a default agent before 911 is called. */
+export const DEFAULT_TRIES = 4;
 
 /** Range (world units) for picking up a clue and for ID kiosk/gate interactions. */
 export const CLUE_RANGE = 2.4;

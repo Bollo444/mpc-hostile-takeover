@@ -62,7 +62,27 @@ const FLOOR3_SPOTS: readonly SpotDef[] = [
   { id: 'f3break', label: 'Barista’s cup sleeve', room: 'Floor 3 Break Room', area: 'floor3', col: 37, row: 21 },
 ];
 
-const SPOT_DEFS: readonly SpotDef[] = [...GROUND_SPOTS, ...EXTERIOR_SPOTS, ...FLOOR2_SPOTS, ...FLOOR3_SPOTS];
+const FLOOR4_SPOTS: readonly SpotDef[] = [
+  { id: 'datacenter', label: 'Server-rack log tape', room: 'Data Center', area: 'floor4', col: 4, row: 6 },
+  { id: 'robotics', label: 'Robot-arm calibration sheet', room: 'Robotics Lab', area: 'floor4', col: 17, row: 5 },
+  { id: 'forensics', label: 'Forensics evidence tag', room: 'Forensics Lab', area: 'floor4', col: 30, row: 7 },
+  { id: 'vrrange', label: 'Testing-range scorecard', room: 'VR Testing Range', area: 'floor4', col: 5, row: 17 },
+  { id: 'control', label: 'Control-room shift roster', room: 'Control Room', area: 'floor4', col: 16, row: 15 },
+  { id: 'evidence', label: 'Evidence-locker sign-out slip', room: 'Evidence Locker', area: 'floor4', col: 4, row: 22 },
+  { id: 'canteen', label: 'Night-shift meal receipt', room: 'Night-Shift Canteen', area: 'floor4', col: 32, row: 22 },
+];
+
+const FLOOR5_SPOTS: readonly SpotDef[] = [
+  { id: 'chairman', label: 'Chairman’s engraved pen', room: 'Chairman’s Suite', area: 'floor5', col: 5, row: 6 },
+  { id: 'skydeal', label: 'Mergers-and-acquisitions napkin', room: 'Sky Boardroom', area: 'floor5', col: 17, row: 6 },
+  { id: 'skyvault', label: 'Vault audit ledger', room: 'Sky Vault', area: 'floor5', col: 28, row: 7 },
+  { id: 'observation', label: 'Observatory guest log', room: 'Observatory', area: 'floor5', col: 18, row: 15 },
+  { id: 'securityops', label: 'Security Ops radio transcript', room: 'Security Ops', area: 'floor5', col: 31, row: 17 },
+  { id: 'archive5', label: 'Executive archive index card', room: 'Executive Archive', area: 'floor5', col: 5, row: 22 },
+  { id: 'skykitchen', label: 'Sky Kitchen seating chart', room: 'Sky Kitchen', area: 'floor5', col: 33, row: 22 },
+];
+
+const SPOT_DEFS: readonly SpotDef[] = [...GROUND_SPOTS, ...EXTERIOR_SPOTS, ...FLOOR2_SPOTS, ...FLOOR3_SPOTS, ...FLOOR4_SPOTS, ...FLOOR5_SPOTS];
 
 export const CLUE_SPOTS: readonly ClueSpot[] = SPOT_DEFS.map((s) => {
   const p = { x: (s.col + 0.5) * TILE, z: (s.row + 0.5) * TILE };
@@ -110,8 +130,36 @@ const ZONE_NAMES: Record<ZoneId, string> = {
 };
 
 /** Readable room name for a tile on a floor, used in witness clues, labels, and hints. */
+const AREA_ZONE_NAMES: Partial<Record<AreaId, Partial<Record<ZoneId, string>>>> = {
+  floor4: {
+    server: 'Data Center',
+    rnd: 'Robotics Lab',
+    security: 'Forensics Lab',
+    studio: 'VR Testing Range',
+    boardroom: 'Control Room',
+    archive: 'Evidence Locker',
+    break3: 'Night-Shift Canteen',
+    foyer: 'Floor 4 Elevator Foyer',
+    hallway: 'Floor 4 Hallway',
+  },
+  floor5: {
+    exec3: 'Chairman’s Suite',
+    skyboard: 'Sky Boardroom',
+    vault: 'Sky Vault',
+    skylounge: 'Sky Lounge',
+    atrium: 'Observatory',
+    security: 'Security Ops',
+    archive: 'Executive Archive',
+    break3: 'Sky Kitchen',
+    foyer: 'Floor 5 Elevator Foyer',
+    hallway: 'Floor 5 Hallway',
+  },
+};
+
 export function zoneNameAtTile(area: AreaId, col: number, row: number): string {
   const zone = zoneAtTile(area, col, row);
+  const override = AREA_ZONE_NAMES[area]?.[zone];
+  if (override) return override;
   if (zone === 'hallway') return area === 'floor3' ? 'Floor 3 Hallway' : 'Floor 2 Hallway';
   if (zone === 'foyer') return area === 'floor3' ? 'Floor 3 Elevator Foyer' : 'Floor 2 Elevator Foyer';
   if (zone === 'break' && area === 'ground') return 'Break Room';

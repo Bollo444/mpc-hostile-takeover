@@ -4,7 +4,7 @@ import path from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
 import { createGameServer } from '../server/app';
 import { ESCAPE_POINT, FRONT_DOOR, GATE_POS, KIOSK_POS, LOBBY_GATE_Z, travelPointNear, type AreaId } from '../shared/map';
-import { CHECKPOINT_RANGE } from '../shared/contracts';
+import { CHECKPOINT_RANGE, JAIL } from '../shared/contracts';
 
 interface DebugShape {
   joined: boolean;
@@ -27,6 +27,37 @@ interface DebugShape {
     cluesFound: number;
     cluesTotal: number;
   } | null;
+  mission: {
+    id: string;
+    order: number;
+    name: string;
+    mystery: boolean;
+    payoutScale: number;
+    triesMax: number;
+    triesLeft: number;
+    attempt: number;
+  } | null;
+  missions: Array<{
+    id: string;
+    order: number;
+    name: string;
+    mystery: boolean;
+    tries: number;
+    payoutScale: number;
+    unlocked: boolean;
+    completed: boolean;
+    current: boolean;
+  }>;
+  result: {
+    seq: number;
+    targetName: string;
+    total: number;
+    base: number;
+    failed?: boolean;
+    reason?: string;
+    missionName?: string;
+  } | null;
+  missionBoardOpen: boolean;
   cash: number;
   heat: number;
   chased: boolean;
@@ -50,12 +81,18 @@ interface DebugShape {
     phoneHideStatus: string;
     phoneTaken: boolean;
     suspicion: number;
+    tonyAsleep: boolean;
+    sleepMs: number;
+    guardMood: string;
     checkActive: boolean;
     checkKind: string | null;
     checkMs: number;
     actionProgress: number;
+    canStealKey: boolean;
     canUsePhone: boolean;
     canUseKey: boolean;
+    canBribe: boolean;
+    bribeCost: number;
   } | null;
   basement: boolean;
   lastBark: string | null;
@@ -86,9 +123,15 @@ async function waitDebug(page: Page, predicate: (d: DebugShape) => boolean, time
 }
 
 function collectErrors(page: Page, label: string, sink: string[]): void {
-  page.on('pageerror', (err) => sink.push(`[${label}] pageerror: ${err.message}`));
+  page.on('pageerror', (err) => {
+    sink.push(`[${label}] pageerror: ${err.message}`);
+    console.error(`[e2e] ${label} pageerror: ${err.message}`);
+  });
   page.on('console', (msg) => {
-    if (msg.type() === 'error') sink.push(`[${label}] console.error: ${msg.text()}`);
+    if (msg.type() === 'error') {
+      sink.push(`[${label}] console.error: ${msg.text()}`);
+      console.error(`[e2e] ${label} console.error: ${msg.text()}`);
+    }
   });
 }
 
@@ -704,8 +747,13 @@ async function run(): Promise<void> {
     assert.equal(aJoined.basement, false);
     assert.equal(aJoined.players.length, 1);
     assert.equal(aJoined.area, 'ground');
-    assert.equal(aJoined.npcsAlive, 19);
-    assert.equal(aJoined.guards.length, 7);
+    assert.equal(aJoined.npcsAlive, 23);
+    assert.equal(aJoined.guards.length, 9);
+    assert.equal(aJoined.mission?.id, 'badge-run');
+    assert.equal(aJoined.mission?.triesLeft, 4);
+    assert.equal(aJoined.mission?.triesMax, 4);
+    assert.equal(aJoined.missions.length, 5);
+    assert.deepEqual(aJoined.missions.map((m) => m.unlocked), [true, false, false, false, false]);
     assert.equal(await alice.textContent('#room-code'), 'E2E-LAB');
     assert.equal(await alice.textContent('#area-name'), 'GROUND FLOOR');
     assert.equal(await alice.textContent('#cash-amount'), '$0');
@@ -1061,6 +1109,11 @@ async function run(): Promise<void> {
       area: AreaId;
       graceUntil: number;
       lockupUntil: number;
+      missionTriesLeft: number;
+      missionAttempt: number;
+      tonySleepAt: number;
+      tonySuspicion: number;
+      tonyCheckAt: number;
       input: { dx: number; dz: number; crouch: boolean; sprint: boolean };
     }
     interface SimGuard {
@@ -1089,7 +1142,7 @@ async function run(): Promise<void> {
 
     // Ride the lobby elevator up to Floor 2 and back down with E.
     calmGuards();
-    const upTo2 = travelPointNear('ground', 51, 63)!;
+    const upTo2 = travelPointNear('ground', 51, 61.15)!;
     assert.equal(upTo2.destArea, 'floor2');
     aliceSim.area = 'ground';
     aliceSim.x = upTo2.x;
@@ -1115,12 +1168,45 @@ async function run(): Promise<void> {
     await alice.keyboard.press('e');
     const aBackDown = await waitDebug(
       alice,
-      (d) => d.area === 'ground' && d.self?.area === 'ground' && Math.hypot(d.self.x - 53, d.self.z - 63) < 0.8,
+      (d) => d.area === 'ground' && d.self?.area === 'ground' && Math.hypot(d.self.x - 53, d.self.z - 61.15) < 0.8,
       7000,
     );
     assert.equal(await alice.textContent('#area-name'), 'GROUND FLOOR');
     assert.ok(aBackDown.npcsAliveOnArea > 0);
-    console.log('[e2e] elevator travel: ground lobby -> Floor 2 -> ground lobby');
+
+    // New top floors: lobby -> Floor 4 (Cyber & Robotics) -> lobby -> Floor 5 (Sky Vault) -> lobby.
+    for (const floor of [
+      { area: 'floor4' as const, doorZ: 66.65, name: 'FLOOR 4', landX: 33 },
+      { area: 'floor5' as const, doorZ: 69.4, name: 'FLOOR 5', landX: 33 },
+    ]) {
+      calmGuards();
+      aliceSim.area = 'ground';
+      aliceSim.x = 51;
+      aliceSim.z = floor.doorZ;
+      aliceSim.input = { ...zeroInput };
+      aliceSim.graceUntil = room.time + 20000;
+      await waitDebug(
+        alice,
+        (d) => !!d.self && d.area === 'ground' && Math.hypot(d.self.x - 51, d.self.z - floor.doorZ) < 0.5,
+        5000,
+      );
+      await alice.keyboard.press('e');
+      const arrived = await waitDebug(alice, (d) => d.area === floor.area && d.self?.area === floor.area, 7000);
+      const rendered = await waitDebug(alice, (d) => d.area === floor.area && d.render.triangles > 400, 5000);
+      await alice.waitForFunction((name) => document.getElementById('area-name')?.textContent === name, floor.name, { timeout: 3000 });
+      assert.ok(arrived.npcsAliveOnArea > 0, `${floor.name} coworkers are rendered`);
+      assert.ok(rendered.guards.some((g) => g.area === floor.area), `${floor.name} has its own guard`);
+      assert.ok(arrived.self && Math.hypot(arrived.self.x - floor.landX, arrived.self.z - 45) < 0.8, `${floor.name} landing foyer`);
+      calmGuards();
+      aliceSim.graceUntil = room.time + 20000;
+      await alice.keyboard.press('e');
+      await waitDebug(
+        alice,
+        (d) => d.area === 'ground' && d.self?.area === 'ground' && Math.hypot(d.self.x - 53, d.self.z - floor.doorZ) < 0.8,
+        7000,
+      );
+    }
+    console.log('[e2e] elevator travel: ground lobby <-> Floor 2 / Floor 4 / Floor 5');
 
     // Walk out the front entrance to the plaza, then verify the rear loading lane renders too.
     calmGuards();
@@ -1180,44 +1266,105 @@ async function run(): Promise<void> {
     await waitDebug(bob, (d) => !d.dossierOpen, 2500);
     console.log('[e2e] dossier modal works on desktop and mobile');
 
+    // -------------------------------------------------------- mission board
+    await alice.bringToFront();
+    await alice.keyboard.press('m');
+    const aBoardOpen = await waitDebug(alice, (d) => d.missionBoardOpen, 2500);
+    assert.equal(await alice.isVisible('#mission-overlay'), true);
+    assert.equal(aBoardOpen.missions.length, 5, 'mission board lists all five missions');
+    assert.equal(await alice.locator('.mission-item').count(), 5, 'mission board renders five mission cards');
+    assert.equal(await alice.locator('.mission-pick:disabled').count(), 4, 'only the first mission is unlocked at the start');
+    assert.match((await alice.textContent('#mission-list')) ?? '', /Badge Run/);
+    assert.match((await alice.textContent('#mission-list')) ?? '', /Skyfall/);
+    assert.match((await alice.textContent('.mission-item.current .mission-state')) ?? '', /CURRENT/);
+    assert.equal(await alice.isDisabled('.mission-pick[data-mission-id="skyfall"]'), true, 'locked mission cannot be picked');
+    await alice.keyboard.press('Escape');
+    await waitDebug(alice, (d) => !d.missionBoardOpen, 2500);
+    assert.equal(await alice.isVisible('#mission-overlay'), false);
+    console.log('[e2e] mission board: five escalating missions, four locked on a fresh save');
+
     // ------------------------------------------ jail + basement escape flows
     assert.ok(room, 'shared room exists on the server');
 
-    // Alice: caught -> lockup -> steal key + ignore phone pattern -> cell -> key unlock with an ACT NATURAL check.
+    // Alice: early catch restarts the whole mission at the lobby before the ID kiosk.
     await alice.bringToFront();
-    room.catchPlayer(playerByName('Alice'), room.guards.get('dwayne'));
+    aliceSim.missionTriesLeft = 4;
+    room.catchPlayer(aliceSim, room.guards.get('dwayne'));
+    const aReset = await waitDebug(
+      alice,
+      (d) =>
+        d.jail?.phase === 'none' &&
+        !d.basement &&
+        d.contract?.state === 'active' &&
+        d.mission?.triesLeft === 3 &&
+        d.mission?.attempt === 2 &&
+        !d.hasId &&
+        !d.lobbyAccess &&
+        d.self?.area === 'ground' &&
+        d.result === null,
+      5000,
+    );
+    assert.equal(aReset.resultOpen, false);
+    assert.equal(aReset.self!.area, 'ground');
+    console.log(`[e2e] catch reset: back at the lobby without an ID (${aReset.mission?.triesLeft} tries left, attempt ${aReset.mission?.attempt})`);
+
+    // Last try on the same mission: security calls 911, the mission fails, and lockup starts.
+    aliceSim.missionTriesLeft = 1;
+    room.catchPlayer(aliceSim, room.guards.get('dwayne'));
     const aLockup = await waitDebug(alice, (d) => d.jail?.phase === 'lockup' && d.basement, 5000);
     assert.equal(aLockup.jail?.phoneHideStatus, 'pending', 'lockup starts the phone-hide pattern');
     assert.equal(aLockup.jail?.phonePattern.length, 3, 'desktop lockup shows the three-step phone pattern');
-    // Press E immediately for the key grab (same action as the button), before the short key window can tick away.
-    await alice.keyboard.press('e');
-    const aKey = await waitDebug(alice, (d) => d.jail?.phase === 'lockup' && d.jail?.hasKey === true, 2500);
-    assert.equal(aKey.basement, true);
-    await alice.waitForSelector('#jail-overlay:not(.hidden)', { timeout: 8000 });
-    const aLockupUi = await waitDebug(alice, (d) => d.jailOpen && d.hudHidden && d.self?.jailed === true, 3000);
+    assert.equal(aLockup.contract?.state, 'failed', 'the mission ends as failed when 911 is called');
+    assert.equal(aLockup.result?.failed, true, 'failed result is prepared while jailed');
+    assert.equal(aLockup.resultOpen, false, 'failed result waits until the cell is behind the player');
+    const aLockupUi = await waitDebug(alice, (d) => d.jailOpen && d.hudHidden && d.self?.jailed === true, 10000);
     assert.equal(aLockupUi.hudHidden, true, 'office HUD hides while in the basement cell');
     assert.equal(aLockupUi.self?.jailed, true);
+    await alice.waitForSelector('#jail-overlay:not(.hidden)', { timeout: 3000 });
     assert.equal(await alice.isVisible('#jail-overlay'), true);
     assert.equal(await alice.isVisible('#jail-lockup'), true);
-    await alice.waitForSelector('#jail-grab-btn:disabled', { timeout: 3000 });
-    assert.equal(await alice.isDisabled('#jail-grab-btn'), true, 'grab button disables after lifting the key');
-    const aCell = await waitDebug(alice, (d) => d.jail?.phase === 'cell', 8000);
+    assert.equal(await alice.locator('#jail-grab-btn').count(), 0, 'the old lockup key-grab button is gone');
+    const aCell = await waitDebug(alice, (d) => d.jail?.phase === 'cell', 10000);
     assert.equal(aCell.jail?.action, null);
     assert.equal(aCell.phoneTaken, true, 'ignoring the pattern during lockup means Big Tony takes the burner');
     assert.equal(aCell.phoneStashed, false);
     await alice.waitForSelector('#jail-cell:not(.hidden)', { timeout: 5000 });
-    await alice.waitForSelector('#jail-key-btn:not([disabled])', { timeout: 5000 });
     assert.equal(await alice.isVisible('#jail-cell'), true);
-    assert.equal(await alice.isDisabled('#jail-key-btn'), false, 'stolen key route is available');
+    assert.equal(await alice.isDisabled('#jail-key-btn'), true, 'no keys yet while Big Tony is awake');
+    assert.equal(await alice.isDisabled('#jail-steal-btn'), true, 'key steal waits for Big Tony to fall asleep');
+    assert.equal(await alice.isDisabled('#jail-duct-btn'), false, 'duct is always available');
     assert.equal(await alice.isDisabled('#jail-phone-btn'), true, 'phone route is locked after Tony confiscated the burner');
     assert.match((await alice.textContent('#jail-phone-sub')) ?? '', /confiscat/i, 'cell explains the burner was confiscated');
+    assert.equal(await alice.isDisabled('#jail-bribe-btn'), true, 'broke agents cannot bribe Big Tony');
+
+    // Wait for Big Tony to nod off, stretch the nap, then steal his keys through the bars.
+    const aAsleep = await waitDebug(
+      alice,
+      (d) => d.jail?.phase === 'cell' && d.jail?.tonyAsleep === true && d.jail?.canStealKey === true,
+      10000,
+    );
+    assert.equal(aAsleep.jail?.guardMood, 'asleep');
+    assert.ok((aAsleep.jail?.sleepMs ?? 0) > 0, 'sleep countdown is exposed to the cell HUD');
+    await alice.waitForSelector('#jail-steal-btn:not([disabled])', { timeout: 3000 });
+    aliceSim.tonySleepAt = room.time + 15000;
+    await alice.click('#jail-steal-btn');
+    const aStealing = await waitDebug(alice, (d) => d.jail?.phase === 'cell' && d.jail?.action === 'steal', 2500);
+    assert.equal(aStealing.basement, true);
+    const aKey = await waitDebug(alice, (d) => d.jail?.phase === 'cell' && d.jail?.hasKey === true, 4000);
+    assert.equal(aKey.jail?.action, null);
+    assert.ok(aKey.jail!.suspicion >= JAIL.keySuspicionStart, 'lifting the key ring makes noise');
+    await alice.waitForSelector('#jail-key-btn:not([disabled])', { timeout: 3000 });
+    assert.match((await alice.textContent('#jail-steal-label')) ?? '', /KEYS IN HAND/i, 'steal button confirms the keys are in hand');
+    // Software WebGL click latency can let suspicion cool; keep him warm so the unlock check is deterministic.
+    aliceSim.tonySuspicion = 30;
+    aliceSim.tonyCheckAt = room.time;
     await alice.click('#jail-key-btn');
     const aEscaping = await waitDebug(alice, (d) => d.jail?.phase === 'cell' && d.jail?.action === 'key', 2500);
     assert.equal(aEscaping.basement, true);
     await alice.waitForSelector('#jail-escaping:not(.hidden)', { timeout: 3000 });
     assert.equal(await alice.isVisible('#jail-escaping'), true);
-    // Working the key makes noise -> Big Tony stares -> click ACT NATURAL to keep the escape alive.
-    const aCheck = await waitDebug(alice, (d) => d.jail?.phase === 'cell' && d.jail?.checkActive === true, 4000);
+    // Unlocking with the jingling keys draws a reaction check -> press E (ACT NATURAL) to keep the escape alive.
+    const aCheck = await waitDebug(alice, (d) => d.jail?.phase === 'cell' && d.jail?.checkActive === true, 5000);
     assert.equal(aCheck.jail?.checkKind, 'key', 'Big Tony checks on the jingling key');
     await alice.waitForSelector('#jail-check:not(.hidden)', { timeout: 2000 });
     assert.equal(await alice.isVisible('#jail-check'), true, 'desktop check prompt is visible');
@@ -1225,16 +1372,52 @@ async function run(): Promise<void> {
     await alice.keyboard.press('e');
     const aCalm = await waitDebug(alice, (d) => d.jail?.phase === 'cell' && d.jail?.checkActive === false, 2500);
     assert.equal(aCalm.jail?.checkActive, false, 'ACT NATURAL clears Big Tony check');
-    const aOut = await waitDebug(alice, (d) => d.jail?.phase === 'none' && !d.basement && !d.jailOpen, 6000);
+    const aOut = await waitDebug(
+      alice,
+      (d) => d.jail?.phase === 'none' && !d.basement && !d.jailOpen && d.resultOpen === true && d.result?.failed === true,
+      8000,
+    );
     assert.ok(Math.hypot(aOut.self!.x - ESCAPE_POINT.x, aOut.self!.z - ESCAPE_POINT.z) < 0.6, 'key escape returns Alice to the office floor');
     assert.equal(aOut.hudHidden, false, 'office HUD returns after escaping');
+    assert.equal(aOut.contract?.state, 'failed', 'mission remains failed after escaping jail');
+    assert.equal(aOut.resultOpen, true, 'failed mission overlay opens once the jailbreak ends');
+    assert.equal(await alice.isVisible('#result-overlay'), true);
+    assert.match((await alice.textContent('#result-kicker')) ?? '', /MISSION FAILED/i);
+    assert.match((await alice.textContent('#result-kicker')) ?? '', /911/);
+    assert.match((await alice.textContent('#result-total')) ?? '', /NO PAYOUT/i);
+    assert.match((await alice.textContent('#result-reason')) ?? '', /911/i);
     await alice.waitForSelector('#jail-overlay.hidden', { state: 'attached', timeout: 3000 });
     assert.equal(await alice.isVisible('#jail-overlay'), false);
-    console.log(`[e2e] desktop jail flow: lockup grab key (phone confiscated) -> cell -> ACT NATURAL -> key unlock -> escaped to (${aOut.self!.x}, ${aOut.self!.z})`);
+    // The failed-result button opens the mission board; replaying Badge Run restarts at the lobby with fresh tries.
+    await alice.click('#next-contract-btn');
+    const aFailedBoard = await waitDebug(alice, (d) => d.missionBoardOpen, 2500);
+    assert.equal(await alice.isVisible('#mission-overlay'), true);
+    assert.equal(await alice.isVisible('#result-overlay'), false);
+    assert.equal(aFailedBoard.missions.length, 5);
+    await alice.click('.mission-pick[data-mission-id="badge-run"]');
+    const aRestart = await waitDebug(
+      alice,
+      (d) =>
+        !d.missionBoardOpen &&
+        !d.resultOpen &&
+        d.contract?.state === 'active' &&
+        d.mission?.id === 'badge-run' &&
+        d.mission?.triesLeft === 4 &&
+        d.mission?.attempt === 1 &&
+        !d.hasId &&
+        !d.lobbyAccess &&
+        d.self?.area === 'ground' &&
+        d.result === null,
+      5000,
+    );
+    assert.equal(aRestart.basement, false);
+    assert.equal(aRestart.jail?.phase, 'none');
+    console.log('[e2e] desktop jail flow: sleep-steal keys -> ACT NATURAL -> unlock -> failed result (911) -> mission board -> replay at lobby');
 
-    // Bob (mobile): caught -> match the phone-hide pattern -> cell -> call fixer -> ACT NATURAL.
+    // Bob (mobile): final-try catch -> hide burner -> cell -> call fixer -> ACT NATURAL -> failed result -> mission board.
     await bob.bringToFront();
     const bobSim = playerByName('Bob');
+    bobSim.missionTriesLeft = 1;
     room.catchPlayer(bobSim, room.guards.get('tony'));
     // React on server state immediately; basement DOM frames can be slow in headless software WebGL,
     // so stretch the lockup window until the pattern is entered, then let booking happen promptly.
@@ -1242,6 +1425,9 @@ async function run(): Promise<void> {
     const bLockup = await waitDebug(bob, (d) => d.jail?.phase === 'lockup' && d.basement, 9000);
     assert.ok((bLockup.lastBark ?? '').length > 0, 'Big Tony barks on the way down');
     assert.equal(bLockup.jail?.phoneHideStatus, 'pending');
+    assert.equal(bLockup.contract?.state, 'failed');
+    assert.equal(bLockup.result?.failed, true);
+    assert.equal(bLockup.resultOpen, false, 'failed result stays hidden during lockup');
     const pattern = bLockup.jail?.phonePattern ?? [];
     assert.equal(pattern.length, 3, 'mobile lockup shows a three-step phone hiding pattern');
     for (const dir of pattern) {
@@ -1261,15 +1447,17 @@ async function run(): Promise<void> {
     if (bUi.jail?.phase === 'lockup') {
       await bob.waitForFunction(() => /HIDDEN/i.test(document.getElementById('jail-phone-state')?.textContent ?? ''), null, { timeout: 3000, polling: 50 });
     }
-    const bCell = await waitDebug(bob, (d) => d.jail?.phase === 'cell', 8000);
+    const bCell = await waitDebug(bob, (d) => d.jail?.phase === 'cell', 10000);
     assert.equal(bCell.jail?.action, null);
     assert.equal(bCell.phoneStashed, true, 'hidden burner survives the escort');
     assert.equal(bCell.phoneTaken, false);
+    assert.equal(bCell.contract?.state, 'failed');
     await bob.waitForSelector('#jail-cell:not(.hidden)', { timeout: 10000 });
     await bob.waitForSelector('#jail-phone-btn:not([disabled])', { timeout: 10000 });
     assert.equal(await bob.isDisabled('#jail-duct-btn'), false, 'duct is always available');
-    assert.equal(await bob.isDisabled('#jail-key-btn'), true, 'no key since Bob did not grab during lockup');
+    assert.equal(await bob.isDisabled('#jail-key-btn'), true, 'no keys yet for Bob');
     assert.equal(await bob.isDisabled('#jail-phone-btn'), false, 'hidden burner unlocks the phone escape');
+    assert.equal(await bob.isDisabled('#jail-bribe-btn'), true, 'Bob has no cash for a bribe');
     await pointerTap(bob, '#jail-phone-btn');
     const bEscaping = await waitDebug(bob, (d) => d.jail?.phase === 'cell' && d.jail?.action === 'phone', 2500);
     assert.equal(bEscaping.basement, true);
@@ -1283,14 +1471,31 @@ async function run(): Promise<void> {
     await pointerTap(bob, '#jail-cool-btn');
     const bCalm = await waitDebug(bob, (d) => d.jail?.phase === 'cell' && d.jail?.checkActive === false, 2500);
     assert.equal(bCalm.jail?.checkActive, false, 'touch ACT NATURAL clears Big Tony check');
-    const bOut = await waitDebug(bob, (d) => d.jail?.phase === 'none' && !d.basement && !d.jailOpen && d.phoneUsed, 7000);
+    const bOut = await waitDebug(
+      bob,
+      (d) => d.jail?.phase === 'none' && !d.basement && !d.jailOpen && d.resultOpen === true && d.result?.failed === true && d.phoneUsed,
+      8000,
+    );
     assert.equal(bOut.phoneStashed, false, 'burner is consumed by the fixer call');
     assert.equal(bOut.phoneTaken, false, 'burner was hidden from Tony, then spent on the call');
+    assert.equal(bOut.contract?.state, 'failed');
     assert.ok(Math.hypot(bOut.self!.x - ESCAPE_POINT.x, bOut.self!.z - ESCAPE_POINT.z) < 0.6, 'phone escape returns Bob to the office floor');
+    assert.equal(await bob.isVisible('#result-overlay'), true);
+    assert.match((await bob.textContent('#result-kicker')) ?? '', /MISSION FAILED/i);
     await bob.waitForSelector('#jail-overlay.hidden', { state: 'attached', timeout: 10000 });
     assert.equal(await bob.isVisible('#jail-overlay'), false);
+    // Close the failed result through the mission board so the mobile HUD/touch controls return.
+    await bob.tap('#next-contract-btn');
+    const bBoard = await waitDebug(bob, (d) => d.missionBoardOpen, 3000);
+    assert.equal(await bob.isVisible('#mission-overlay'), true);
+    assert.equal(bBoard.missions.length, 5);
+    const mobileBoardBox = await bob.locator('.mission-card').boundingBox();
+    assert.ok(mobileBoardBox && mobileBoardBox.width <= 390 && mobileBoardBox.height <= 844, 'mobile mission board fits the phone viewport');
+    await bob.tap('#mission-close-btn');
+    const bClosed = await waitDebug(bob, (d) => !d.missionBoardOpen && !d.resultOpen, 3000);
+    assert.equal(bClosed.missionBoardOpen, false);
     await waitDebug(bob, (d) => !d.touchControlsHidden, 8000);
-    console.log(`[e2e] mobile jail flow: lockup pattern -> cell -> phone call -> ACT NATURAL -> escaped to (${bOut.self!.x}, ${bOut.self!.z})`);
+    console.log('[e2e] mobile jail flow: lockup pattern -> cell -> phone call -> ACT NATURAL -> failed result (911) -> mission board');
 
     // --------------------------------------------- shared room leave + health
     await bobCtx.close();
@@ -1307,7 +1512,7 @@ async function run(): Promise<void> {
     assert.equal(health.rooms, 0);
 
     assert.deepEqual(errors, [], `browser errors:\n${errors.join('\n')}`);
-    console.log('[e2e] PASS — third-person camera, multi-touch, ID gate, elevator floors, exterior grounds, lockup phone pattern, Big Tony checks, dossier, no console errors');
+    console.log('[e2e] PASS — third-person camera, multi-touch, ID gate, five elevator floors, exterior grounds, mission board, catch reset, 911 failed mission, sleeping key steal, phone escape, dossier, no console errors');
   } finally {
     for (const ctx of contexts) {
       try {

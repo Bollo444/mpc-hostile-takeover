@@ -40,7 +40,18 @@ import {
   type AreaId,
   type Vec2,
 } from '../shared/map';
-import type { ClientInput, ClientMessage, GameEvent, PrivateState, ServerMessage, WelcomeMessage } from '../shared/protocol';
+import { MISSIONS, missionById, nextMission, type MissionDef } from '../shared/missions';
+import type {
+  ClientInput,
+  ClientMessage,
+  GameEvent,
+  MissionBoardItem,
+  MissionSnapshot,
+  PrivateState,
+  ResultState,
+  ServerMessage,
+  WelcomeMessage,
+} from '../shared/protocol';
 import { sanitizeName } from '../shared/protocol';
 import {
   GUARD_DEFS,
@@ -81,6 +92,12 @@ interface ServerPlayer {
   mystery: boolean;
   targetHidden: boolean;
   clues: ClueEntry[];
+  /** Mission board progression. */
+  missionId: string;
+  unlockedMissionOrder: number;
+  completedMissions: Set<string>;
+  missionTriesLeft: number;
+  missionAttempt: number;
   /** Entry checkpoint. */
   hasId: boolean;
   lobbyAccess: boolean;
@@ -94,21 +111,25 @@ interface ServerPlayer {
   /** Basement holding cell. */
   jailState: JailState;
   lockupUntil: number;
-  keyWindowUntil: number;
   hasKey: boolean;
-  keyTried: boolean;
   jailAction: JailAction | null;
   jailActionStartedAt: number;
   jailActionUntil: number;
-  /** Big Tony's basement suspicion and reaction checks. */
+  /** Big Tony's basement suspicion, sleep cycle, and reaction checks. */
   tonySuspicion: number;
+  tonyAsleep: boolean;
+  tonySleepAt: number;
   tonyCheck: { kind: TonyCheckKind; startedAt: number; until: number; seq: number } | null;
   tonyCheckSeq: number;
   tonyCheckAt: number;
   tonyShakedownUntil: number;
+  /** Snapshot of the mission that ended when 911 was called. */
+  failedTargetName: string;
+  failedMissionName: string;
+  failedSeconds: number;
   notice: string | null;
   noticeSeq: number;
-  result: PrivateState['result'];
+  result: ResultState | null;
   resultSeq: number;
 }
 
@@ -173,7 +194,11 @@ const TONY_FAIL_LINES: Record<JailAction, string> = {
   duct: 'I hear you rattling that vent! Back away from it!',
   key: 'That’s my key! Hand it over, pal.',
   phone: 'Give me that phone!',
+  bribe: 'Keep your money. I’m not that cheap.',
+  steal: 'Hey! Hands off my belt!',
 };
+const SLEEP_LINES = ['*yawn* …just five minutes… *zzz*', 'Wake me if the phone rings… *zzz*', 'Donuts… so many donuts… *zzz*'];
+const WAKE_LINES = ['Huh?! I wasn’t sleeping!', 'I’m awake! I’m watching you, pal.', 'Who moved my donuts?'];
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
@@ -372,6 +397,7 @@ export class Room {
     const usedColors = new Set([...this.players.values()].map((p) => p.color));
     const preferredColor = agentDef && !usedColors.has(agentDef.color) ? agentDef.color : this.freshColor();
     const spawn = this.findSpawn();
+    const firstMission = MISSIONS[0]!;
     const player: ServerPlayer = {
       id,
       name,
@@ -398,6 +424,11 @@ export class Room {
       mystery: false,
       targetHidden: false,
       clues: [],
+      missionId: firstMission.id,
+      unlockedMissionOrder: firstMission.order,
+      completedMissions: new Set(),
+      missionTriesLeft: firstMission.tries,
+      missionAttempt: 1,
       hasId: false,
       lobbyAccess: false,
       phoneStashed: false,
@@ -408,24 +439,27 @@ export class Room {
       phoneHideStatus: 'none',
       jailState: 'none',
       lockupUntil: 0,
-      keyWindowUntil: 0,
       hasKey: false,
-      keyTried: false,
       jailAction: null,
       jailActionStartedAt: 0,
       jailActionUntil: 0,
       tonySuspicion: 0,
+      tonyAsleep: false,
+      tonySleepAt: 0,
       tonyCheck: null,
       tonyCheckSeq: 0,
       tonyCheckAt: 0,
       tonyShakedownUntil: 0,
+      failedTargetName: '',
+      failedMissionName: '',
+      failedSeconds: 0,
       notice: null,
       noticeSeq: 0,
       result: null,
       resultSeq: 0,
     };
     this.players.set(id, player);
-    this.assignContract(player, true);
+    this.assignContract(player, firstMission, true);
 
     const welcome: WelcomeMessage = {
       type: 'welcome',
@@ -499,7 +533,10 @@ export class Room {
             this.tryStashPhone(player);
             break;
           case 'grab_key':
-            this.grabKey(player);
+            this.jailKeyAction(player);
+            break;
+          case 'jail_key':
+            this.jailKeyAction(player);
             break;
           case 'phone_step':
             this.phoneStep(player, message.direction);
@@ -516,9 +553,18 @@ export class Room {
           case 'escape_phone':
             this.startEscape(player, 'phone');
             break;
+          case 'escape_bribe':
+            this.startEscape(player, 'bribe');
+            break;
+          case 'give_up':
+            this.giveUp(player);
+            break;
           default:
             break;
         }
+        break;
+      case 'select_mission':
+        this.selectMission(player, message.missionId);
         break;
       case 'next_contract':
         this.nextContract(player);
@@ -552,12 +598,24 @@ export class Room {
   }
 
   private contractIntro(player: ServerPlayer): string {
+    const mission = this.currentMission(player);
     if (player.targetHidden) {
-      return 'New cold-case contract: target unknown. Find 3 clues around the office to identify them.';
+      return `New cold-case contract (${mission.name}): target unknown. Find ${player.clues.length} clues around the office to identify them.`;
     }
     const npc = this.npcs.get(player.targetId ?? '');
     if (!npc) return 'No contract available right now.';
-    return `New contract: eliminate ${npc.def.name} (${npc.def.role}).`;
+    return `New contract (${mission.name}): eliminate ${npc.def.name} (${npc.def.role}).`;
+  }
+
+  private reviveNpc(npc: NpcEntity): void {
+    npc.alive = true;
+    npc.x = npc.home.x;
+    npc.z = npc.home.z;
+    npc.yaw = 0;
+    npc.moving = false;
+    npc.path = [];
+    npc.waypointIdx = 1 % npc.def.route.length;
+    npc.waitUntil = 0;
   }
 
   private releaseTarget(player: ServerPlayer): void {
@@ -565,6 +623,15 @@ export class Room {
       this.assignedTargets.delete(player.targetId);
     }
     player.targetId = null;
+  }
+
+  /** Put a dead target back on the floor when its contract is abandoned or restarted. */
+  private reviveOwnTarget(player: ServerPlayer): void {
+    const id = player.targetId;
+    if (!id) return;
+    if (this.assignedTargets.get(id) !== player.id) return;
+    const npc = this.npcs.get(id);
+    if (npc && !npc.alive) this.reviveNpc(npc);
   }
 
   private revivingDeadUnassignedNpcs(): void {
@@ -581,36 +648,87 @@ export class Room {
     }
   }
 
-  /** Assign a fresh target to the player. Returns false only if the roster is somehow exhausted. */
-  private assignContract(player: ServerPlayer, silent = false): boolean {
+  private currentMission(player: ServerPlayer): MissionDef {
+    return missionById(player.missionId) ?? MISSIONS[0]!;
+  }
+
+  private missionSnapshot(player: ServerPlayer): MissionSnapshot {
+    const def = this.currentMission(player);
+    return {
+      id: def.id,
+      order: def.order,
+      name: def.name,
+      codename: def.codename,
+      difficulty: def.difficulty,
+      difficultyLabel: def.difficultyLabel,
+      brief: def.brief,
+      targetArea: def.targetArea,
+      mystery: def.mystery,
+      clueCount: def.clueCount,
+      payoutScale: def.payoutScale,
+      triesMax: def.tries,
+      triesLeft: player.missionTriesLeft,
+      attempt: player.missionAttempt,
+    };
+  }
+
+  private missionBoard(player: ServerPlayer): MissionBoardItem[] {
+    return MISSIONS.map((def) => ({
+      id: def.id,
+      order: def.order,
+      name: def.name,
+      codename: def.codename,
+      difficulty: def.difficulty,
+      difficultyLabel: def.difficultyLabel,
+      brief: def.brief,
+      targetArea: def.targetArea,
+      mystery: def.mystery,
+      clueCount: def.clueCount,
+      tries: def.tries,
+      payoutScale: def.payoutScale,
+      unlocked: def.order <= player.unlockedMissionOrder,
+      completed: player.completedMissions.has(def.id),
+      current: def.id === player.missionId,
+    }));
+  }
+
+  /** Assign a fresh target for the current mission. Falls back to the full roster if the floor pool is exhausted. */
+  private assignContract(player: ServerPlayer, mission: MissionDef, silent = false): boolean {
     this.releaseTarget(player);
-    let candidates = [...this.npcs.values()].filter((n) => n.alive && !this.assignedTargets.has(n.def.id));
+    const free = () => [...this.npcs.values()].filter((n) => n.alive && !this.assignedTargets.has(n.def.id));
+    let candidates = free().filter((n) => n.def.area === mission.targetArea);
+    if (candidates.length === 0) candidates = free();
     if (candidates.length === 0) {
       this.revivingDeadUnassignedNpcs();
-      candidates = [...this.npcs.values()].filter((n) => n.alive && !this.assignedTargets.has(n.def.id));
+      candidates = free().filter((n) => n.def.area === mission.targetArea);
+      if (candidates.length === 0) candidates = free();
     }
     if (candidates.length === 0) return false;
     const npc = candidates[Math.floor(Math.random() * candidates.length)]!;
     this.assignedTargets.set(npc.def.id, player.id);
     player.targetId = npc.def.id;
     player.contractsSigned++;
-    const isMystery =
-      (player.contractsSigned > 1 || !this.knownFirstContract) && Math.random() < this.mysteryChance;
+    const isMystery = mission.mystery && mission.clueCount > 0;
     player.mystery = isMystery;
     player.targetHidden = isMystery;
     player.clues = [];
     if (isMystery) {
-      const spots = pickClueSpots(npc.def.id, player.contractsSigned);
+      const spots = pickClueSpots(npc.def.id, player.contractsSigned + mission.order * 11, mission.clueCount);
       const zones = npc.def.route.map(([col, row]) => zoneNameAtTile(npc.def.area, col, row));
       const zoneA = zones[0] ?? 'the office';
       const zoneB = zones[Math.floor(zones.length / 2)] ?? zoneA;
       const zoneC = zones[zones.length - 1] ?? zoneA;
       const firstName = npc.def.name.split(' ')[0] ?? npc.def.name;
-      const texts = [
-        `${spots[0]?.label ?? 'Memo'}: a crumpled note says the target is the ${npc.def.role} and keeps ducking into ${zoneA}.`,
-        `A witness in ${spots[1]?.room ?? 'the office'} heard the target goes by “${firstName}” and always swings past ${zoneB}.`,
-        `Badge log found at ${spots[2]?.label ?? 'the desk'}: the name on the file is ${npc.def.name}, last seen around ${zoneC}. Confirm the hit.`,
-      ];
+      const texts = spots.map((spot, i) => {
+        if (i === 0) {
+          return `${spot.label}: a crumpled note says the target is the ${npc.def.role} and keeps ducking into ${zoneA}.`;
+        }
+        if (i === spots.length - 1) {
+          const where = spots.length > 2 ? zoneC : zoneB;
+          return `Badge log found at ${spot.label}: the name on the file is ${npc.def.name}, last seen around ${where}. Confirm the hit.`;
+        }
+        return `A witness in ${spot.room} heard the target goes by “${firstName}” and always swings past ${zoneB}.`;
+      });
       player.clues = spots.map((spot, i) => ({ spot, collected: false, text: texts[i] ?? '' }));
     }
     player.contractState = 'active';
@@ -623,6 +741,8 @@ export class Room {
     player.phoneStep = 0;
     player.phoneHideStatus = 'none';
     player.tonySuspicion = 0;
+    player.tonyAsleep = false;
+    player.tonySleepAt = 0;
     player.tonyCheck = null;
     player.tonyCheckAt = 0;
     player.tonyShakedownUntil = 0;
@@ -631,13 +751,87 @@ export class Room {
     return true;
   }
 
+  private resetJailState(player: ServerPlayer): void {
+    player.jailState = 'none';
+    player.lockupUntil = 0;
+    player.hasKey = false;
+    player.jailAction = null;
+    player.jailActionStartedAt = 0;
+    player.jailActionUntil = 0;
+    player.phonePattern = [];
+    player.phoneStep = 0;
+    player.phoneHideStatus = 'none';
+    player.tonySuspicion = 0;
+    player.tonyAsleep = false;
+    player.tonySleepAt = 0;
+    player.tonyCheck = null;
+    player.tonyCheckAt = 0;
+    player.tonyShakedownUntil = 0;
+  }
+
+  /** Reset an agent to the very start of a mission: ground-floor lobby, no ID, full contract progress. */
+  private startMission(player: ServerPlayer, mission: MissionDef, reasonPrefix = 'Mission accepted'): void {
+    this.reviveOwnTarget(player);
+    this.clearGuardHeat(player.id);
+    this.resetJailState(player);
+    player.missionId = mission.id;
+    player.missionTriesLeft = mission.tries;
+    player.missionAttempt = 1;
+    player.area = 'ground';
+    player.x = player.home.x;
+    player.z = player.home.z;
+    player.yaw = Math.PI;
+    player.crouch = false;
+    player.sprint = false;
+    player.moving = false;
+    player.input = { ...ZERO_INPUT };
+    player.inputAt = this.time;
+    player.hasId = false;
+    player.lobbyAccess = false;
+    player.failedTargetName = '';
+    player.failedMissionName = '';
+    player.failedSeconds = 0;
+    if (!this.assignContract(player, mission, true)) {
+      this.notice(player, 'No contracts available right now. Try again in a moment.');
+      return;
+    }
+    player.graceUntil = this.time + DETECTION.spawnGraceMs;
+    const triesWord = mission.tries === 1 ? 'try' : 'tries';
+    this.notice(
+      player,
+      `${reasonPrefix}: ${mission.name} (${mission.difficultyLabel}). ${mission.tries} ${triesWord} — the last catch means 911, jail, and a failed mission. Print a new ID at the lobby kiosk.`,
+    );
+  }
+
+  private selectMission(player: ServerPlayer, rawId: unknown): void {
+    if (typeof rawId !== 'string') return;
+    const mission = missionById(rawId);
+    if (!mission) {
+      this.notice(player, 'That mission is not on the board.');
+      return;
+    }
+    if (player.jailState !== 'none') {
+      this.notice(player, 'Finish your jailbreak first — then pick a new mission.');
+      return;
+    }
+    if (mission.order > player.unlockedMissionOrder) {
+      const need = MISSIONS.find((m) => m.order === player.unlockedMissionOrder);
+      this.notice(player, `Mission locked. Complete ${need?.name ?? 'the previous mission'} first.`);
+      return;
+    }
+    this.startMission(player, mission);
+  }
+
   private nextContract(player: ServerPlayer): void {
     if (player.jailState !== 'none') return;
-    if (player.contractState !== 'closed') {
+    if (player.contractState !== 'closed' && player.contractState !== 'failed') {
       this.notice(player, 'Finish your current contract first.');
       return;
     }
-    if (!this.assignContract(player)) this.notice(player, 'No contracts available right now. Try again in a moment.');
+    const current = this.currentMission(player);
+    const next = player.contractState === 'closed' && nextMission(current.id);
+    const target = next && next.order <= player.unlockedMissionOrder ? next : current;
+    this.startMission(player, target);
   }
 
   // -------------------------------------------------------------------- player
@@ -686,7 +880,7 @@ export class Room {
     this.updateJailAndPhone(dt);
   }
 
-  /** Tick lockup, phone-hiding, Big Tony's suspicion checks, and escape channels. */
+  /** Tick lockup, phone-hiding, Big Tony's sleep/suspicion checks, and escape channels. */
   private updateJailAndPhone(dt: number): void {
     for (const p of this.players.values()) {
       if (p.jailState === 'lockup' && this.time >= p.lockupUntil) {
@@ -699,25 +893,49 @@ export class Room {
           this.sayTony('Hold still — what’s this in your pocket?');
         }
         p.jailState = 'cell';
-        p.keyTried = true;
         p.tonyCheck = null;
         p.tonyShakedownUntil = 0;
-        p.tonySuspicion = p.hasKey ? JAIL.keySuspicionStart : 0;
+        p.tonySuspicion = 0;
+        p.tonyAsleep = false;
+        p.tonySleepAt = this.time + JAIL.guardAwakeMs;
         p.tonyCheckAt = this.time + JAIL.guardCheckCooldownMs;
-        if (p.hasKey) this.sayTony('Wait a minute… where’s my key?');
-        let msg: string;
-        if (p.hasKey) {
-          msg = 'Locked in Holding Cell B-2. Big Tony is eyeing his belt — use the key fast and act natural when he looks.';
-        } else if (p.phoneStashed) {
-          msg = 'Locked in Holding Cell B-2. Your burner is hidden — call your fixer, or take the duct. Act natural when Big Tony gets suspicious.';
-        } else {
-          msg = 'Locked in Holding Cell B-2. Crawl the duct when Big Tony isn’t staring — and act natural when he gets suspicious.';
-        }
+        let msg =
+          'Locked in Holding Cell B-2. Big Tony guards the keys on his belt. Wait for him to nod off, steal them through the bars, or use the duct';
+        msg += p.phoneStashed ? ', your hidden burner, or a $5,000 bribe.' : ', a $5,000 bribe, or a hidden burner.';
+        msg += ' Act natural when he gets suspicious.';
         if (phoneConfiscated) msg += ' He also confiscated the burner you couldn’t hide.';
         this.notice(p, msg);
       }
 
       if (p.jailState !== 'cell') continue;
+
+      // Big Tony cycles between awake and asleep while sitting at the cell block desk.
+      if (this.time >= p.tonySleepAt) {
+        p.tonyAsleep = !p.tonyAsleep;
+        p.tonySleepAt = this.time + (p.tonyAsleep ? JAIL.guardSleepMs : JAIL.guardAwakeMs);
+        if (p.tonyAsleep) {
+          this.sayTony(SLEEP_LINES[Math.floor(Math.random() * SLEEP_LINES.length)]!);
+          if (!p.jailAction) this.notice(p, 'Big Tony’s head droops… he’s asleep. His key ring is right there on his belt, behind the bars.');
+          else this.notice(p, 'Big Tony is asleep — good cover for a quiet escape.');
+        } else {
+          this.sayTony(WAKE_LINES[Math.floor(Math.random() * WAKE_LINES.length)]!);
+          if (p.jailAction === 'steal') {
+            p.jailAction = null;
+            p.jailActionStartedAt = 0;
+            p.jailActionUntil = 0;
+            p.tonySuspicion = Math.min(100, p.tonySuspicion + JAIL.keyWakeSuspicionAdd);
+            this.sayTony('Hey! Hands off my belt!');
+            this.notice(p, 'Big Tony stirred awake before you could slip the keys off his belt! Wait for him to nod off again.');
+          } else if (p.jailAction === 'bribe') {
+            p.jailAction = null;
+            p.jailActionStartedAt = 0;
+            p.jailActionUntil = 0;
+            this.notice(p, 'Big Tony dozed off mid-bribe. Wait for him to wake up and try again.');
+          } else if (!p.jailAction) {
+            this.notice(p, 'Big Tony snaps awake and checks the cell.');
+          }
+        }
+      }
 
       if (p.tonyShakedownUntil > 0 && this.time >= p.tonyShakedownUntil) p.tonyShakedownUntil = 0;
 
@@ -745,7 +963,16 @@ export class Room {
       }
 
       if (p.jailState === 'cell' && p.jailAction && this.time >= p.jailActionUntil) {
-        this.finishEscape(p);
+        if (p.jailAction === 'steal') {
+          p.jailAction = null;
+          p.jailActionStartedAt = 0;
+          p.jailActionUntil = 0;
+          p.hasKey = true;
+          p.tonySuspicion = Math.min(100, p.tonySuspicion + JAIL.keySuspicionStart);
+          this.notice(p, 'You lifted Big Tony’s key ring off his belt through the bars. Unlock the cell before he wakes!');
+        } else {
+          this.finishEscape(p);
+        }
       }
     }
   }
@@ -760,14 +987,14 @@ export class Room {
       return;
     }
     if (player.phoneUsed) {
-      this.notice(player, 'Your last burner is spent. Finish a contract to get a fresh one.');
+      this.notice(player, 'Your last burner is spent. Pick a fresh mission from the board to get a new one.');
       return;
     }
     if (player.phoneTaken) {
       this.notice(player, 'Big Tony took that burner. The duct is always an option if you get caught.');
       return;
     }
-    this.notice(player, 'Keep the burner on you. If security catches you, hide it with the pattern during lockup.');
+    this.notice(player, 'Keep the burner on you. If security calls 911 and books you, hide it with the pattern during lockup.');
   }
 
   private sayTony(text: string): void {
@@ -817,6 +1044,8 @@ export class Room {
 
   private startTonyCheck(player: ServerPlayer, kind: TonyCheckKind): void {
     if (player.tonyCheck) return;
+    player.tonyAsleep = false;
+    player.tonySleepAt = this.time + JAIL.guardAwakeMs;
     player.tonyCheckSeq++;
     player.tonyCheck = { kind, startedAt: this.time, until: this.time + JAIL.guardCheckWindowMs, seq: player.tonyCheckSeq };
     this.sayTony(TONY_CHECK_LINES[kind]);
@@ -847,8 +1076,10 @@ export class Room {
       player.jailActionUntil = 0;
       if (method === 'key') {
         player.hasKey = false;
-        player.keyTried = true;
-        this.notice(player, 'Big Tony caught you with his key and snatched it back. The duct still works.');
+        this.notice(player, 'Big Tony caught you with his key and snatched it back. Wait for him to sleep or try the duct.');
+      } else if (method === 'steal') {
+        player.tonySuspicion = Math.min(100, player.tonySuspicion + JAIL.keyWakeSuspicionAdd);
+        this.notice(player, 'Big Tony caught your hand near his belt. Wait for him to nod off again.');
       } else if (method === 'phone') {
         player.phoneStashed = false;
         player.phoneTaken = true;
@@ -873,31 +1104,41 @@ export class Room {
       player.jailActionStartedAt = 0;
       player.jailActionUntil = 0;
     }
-    if (player.hasKey) {
-      player.hasKey = false;
-      player.keyTried = true;
-    }
+    player.hasKey = false;
     this.sayTony('That’s it — I’m shaking down this cell!');
     this.notice(player, 'Big Tony shook down the cell and took anything he found. Sit tight while he backs off.');
   }
 
-  private grabKey(player: ServerPlayer): void {
-    if (player.jailState !== 'lockup') {
-      if (player.jailState === 'cell') this.notice(player, 'Too late for pickpocketing — use the stolen key if you got it.');
+  /** Cell keys: steal them from Big Tony's belt while he is asleep, or unlock the door if you already have them. */
+  private jailKeyAction(player: ServerPlayer): void {
+    if (player.jailState !== 'cell') {
+      this.notice(player, 'The cell keys are in the basement. You can only grab them once you are locked behind bars.');
       return;
     }
-    if (player.hasKey || player.keyTried) return;
-    if (this.time > player.keyWindowUntil) {
-      player.keyTried = true;
-      this.notice(player, 'Too slow — the guard swatted your hand away. Find another way out.');
+    if (player.tonyShakedownUntil > this.time) {
+      this.notice(player, 'Big Tony is tearing the cell apart — sit tight until he backs off.');
       return;
     }
-    player.hasKey = true;
-    player.keyTried = true;
-    this.notice(player, 'Key lifted! Use it on the cell door once you’re locked in — and act natural if Tony hears it.');
+    if (player.tonyCheck) {
+      this.notice(player, 'Big Tony is staring right at you — act natural first!');
+      return;
+    }
+    if (player.jailAction) return;
+    if (player.hasKey) {
+      this.startEscape(player, 'key');
+      return;
+    }
+    if (!player.tonyAsleep) {
+      this.notice(player, 'Big Tony is awake and his keys are clipped to his belt. Wait for him to nod off.');
+      return;
+    }
+    player.jailAction = 'steal';
+    player.jailActionStartedAt = this.time;
+    player.jailActionUntil = this.time + JAIL.keyStealMs;
+    this.notice(player, 'Reaching through the bars for Big Tony’s keys… keep still.');
   }
 
-  private startEscape(player: ServerPlayer, method: JailAction): void {
+  private startEscape(player: ServerPlayer, method: Exclude<JailAction, 'steal'>): void {
     if (player.jailState !== 'cell') {
       this.notice(player, 'You can only escape once you’re locked in the cell.');
       return;
@@ -915,11 +1156,11 @@ export class Room {
     let msg = 'Crawling through the duct… keep quiet.';
     if (method === 'key') {
       if (!player.hasKey) {
-        this.notice(player, 'No key. You missed your chance during lockup — try the duct or a hidden phone.');
+        this.notice(player, 'No keys yet. Wait for Big Tony to fall asleep, then lift them through the bars.');
         return;
       }
       duration = JAIL.keyEscapeMs;
-      msg = 'Unlocking the cell door with the stolen key… easy with that jingle.';
+      msg = 'Unlocking the cell door with Big Tony’s keys… easy with that jingle.';
     } else if (method === 'phone') {
       if (!player.phoneStashed || player.phoneUsed || player.phoneTaken) {
         this.notice(
@@ -934,6 +1175,17 @@ export class Room {
       }
       duration = JAIL.phoneMs;
       msg = 'Calling your fixer on the contraband burner… keep your voice down.';
+    } else if (method === 'bribe') {
+      if (player.tonyAsleep) {
+        this.notice(player, 'Big Tony is asleep and can’t take a bribe. Steal his keys instead, or wait for him to wake.');
+        return;
+      }
+      if (player.cash < JAIL.bribeCost) {
+        this.notice(player, `Big Tony wants ${formatMoney(JAIL.bribeCost)} to look the other way. You only have ${formatMoney(player.cash)}.`);
+        return;
+      }
+      duration = JAIL.bribeMs;
+      msg = `Slipping ${formatMoney(JAIL.bribeCost)} through the bars…`;
     }
     player.jailAction = method;
     player.jailActionStartedAt = this.time;
@@ -941,27 +1193,62 @@ export class Room {
     this.notice(player, msg);
   }
 
+  private failMission(player: ServerPlayer, reason: string): void {
+    const mission = this.currentMission(player);
+    const npc = this.npcs.get(player.targetId ?? '');
+    const targetName = npc?.def.name ?? 'Unknown target';
+    const elapsedSeconds = Math.max(0, (this.time - player.contractStartedAt) / 1000);
+    player.contractState = 'failed';
+    player.mystery = false;
+    player.targetHidden = false;
+    player.clues = [];
+    player.failedTargetName = targetName;
+    player.failedMissionName = mission.name;
+    player.failedSeconds = Math.round(elapsedSeconds * 10) / 10;
+    this.reviveOwnTarget(player);
+    this.releaseTarget(player);
+    player.resultSeq++;
+    player.result = {
+      base: 0,
+      ghost: 0,
+      speed: 0,
+      total: 0,
+      targetName,
+      timeSeconds: player.failedSeconds,
+      seq: player.resultSeq,
+      failed: true,
+      reason,
+      missionName: mission.name,
+    };
+  }
+
+  private giveUp(player: ServerPlayer): void {
+    if (player.jailState === 'none') return;
+    this.clearGuardHeat(player.id);
+    this.resetJailState(player);
+    player.area = 'ground';
+    player.x = ESCAPE_POINT.x;
+    player.z = ESCAPE_POINT.z;
+    player.yaw = Math.PI;
+    player.crouch = false;
+    player.sprint = false;
+    player.moving = false;
+    player.input = { ...ZERO_INPUT };
+    player.inputAt = this.time;
+    player.graceUntil = this.time + JAIL.escapeGraceMs;
+    this.notice(player, 'You stop struggling and take the charge. Mission failed — pick another mission from the board.');
+  }
+
   private finishEscape(player: ServerPlayer): void {
-    const method: JailAction = player.jailAction ?? 'duct';
-    player.jailState = 'none';
-    player.jailAction = null;
-    player.jailActionStartedAt = 0;
-    player.jailActionUntil = 0;
-    player.lockupUntil = 0;
-    player.keyWindowUntil = 0;
-    player.hasKey = false;
-    player.keyTried = false;
-    player.phonePattern = [];
-    player.phoneStep = 0;
-    player.phoneHideStatus = 'none';
-    player.tonySuspicion = 0;
-    player.tonyCheck = null;
-    player.tonyCheckAt = 0;
-    player.tonyShakedownUntil = 0;
+    const method = player.jailAction;
+    if (!method || method === 'steal') return;
+    this.resetJailState(player);
     if (method === 'phone') {
       player.phoneUsed = true;
       player.phoneStashed = false;
       player.phoneTaken = false;
+    } else if (method === 'bribe') {
+      player.cash = Math.max(0, player.cash - JAIL.bribeCost);
     }
     player.area = 'ground';
     player.x = ESCAPE_POINT.x;
@@ -974,10 +1261,11 @@ export class Room {
     player.inputAt = this.time;
     player.graceUntil = this.time + JAIL.escapeGraceMs;
     this.clearGuardHeat(player.id);
-    const lines: Record<JailAction, string> = {
-      duct: 'You shimmied through the duct and popped out by the lobby. Back to work.',
-      key: 'Cell door unlocked. You slipped back onto the office floor.',
-      phone: 'Your fixer came through and popped the cell door. Back to the office.',
+    const lines: Record<Exclude<JailAction, 'steal'>, string> = {
+      duct: 'You shimmied through the duct and popped out by the lobby. The mission is blown — pick a new one from the board.',
+      key: 'You slipped out with Big Tony’s keys. The mission is blown — pick a new one from the board.',
+      phone: 'Your fixer came through and popped the cell door. The mission is blown — pick a new one from the board.',
+      bribe: `Big Tony pockets ${formatMoney(JAIL.bribeCost)} and looks the other way. The mission is blown — pick a new one from the board.`,
     };
     this.notice(player, lines[method]);
     this.emit({
@@ -1042,7 +1330,12 @@ export class Room {
   ): { factor: number; closeness: number } {
     if (guard.area !== player.area) return { factor: 0, closeness: 0 };
     if (!ignoreGrace) {
-      if (player.jailState !== 'none' || player.graceUntil > this.time || player.contractState === 'closed') {
+      if (
+        player.jailState !== 'none' ||
+        player.graceUntil > this.time ||
+        player.contractState === 'closed' ||
+        player.contractState === 'failed'
+      ) {
         return { factor: 0, closeness: 0 };
       }
     }
@@ -1051,8 +1344,10 @@ export class Room {
     const dist = Math.hypot(dx, dz);
     if (dist < 1e-4) return { factor: mode === 'chase' ? 3 : 2.5, closeness: 1 };
 
+    const mission = this.currentMission(player);
     const range =
       (mode === 'chase' ? DETECTION.guardChaseRange : DETECTION.guardPatrolRange) *
+      mission.guardSightScale *
       (player.crouch ? DETECTION.crouchVisibilityScale : 1);
     if (dist > range) return { factor: 0, closeness: 0 };
 
@@ -1183,6 +1478,7 @@ export class Room {
           player.jailState === 'none' &&
           player.graceUntil <= this.time &&
           player.contractState !== 'closed' &&
+          player.contractState !== 'failed' &&
           player.area === guard.area
         ) {
           const dist = Math.hypot(player.x - guard.x, player.z - guard.z);
@@ -1273,8 +1569,9 @@ export class Room {
       guard.repathAt = this.time + 300;
     }
 
+    const chaseSpeed = DETECTION.guardChaseSpeed * (player ? this.currentMission(player).guardChaseScale : 1);
     if (guard.path.length > 0) {
-      followPath(guard, guard.path, DETECTION.guardChaseSpeed, dt, DETECTION.guardRadius, guard.area);
+      followPath(guard, guard.path, chaseSpeed, dt, DETECTION.guardRadius, guard.area);
       if (guard.path.length === 0) guard.repathAt = 0;
     } else {
       const dx = last.x - guard.x;
@@ -1282,48 +1579,92 @@ export class Room {
       const dd = Math.hypot(dx, dz);
       if (dd > 0.05) {
         guard.yaw = Math.atan2(dx, dz);
-        moveCircle(guard, (dx / dd) * DETECTION.guardChaseSpeed * dt, (dz / dd) * DETECTION.guardChaseSpeed * dt, DETECTION.guardRadius, guard.area);
+        moveCircle(guard, (dx / dd) * chaseSpeed * dt, (dz / dd) * chaseSpeed * dt, DETECTION.guardRadius, guard.area);
       }
     }
   }
 
   private catchPlayer(player: ServerPlayer, guard: GuardEntity): void {
     const caughtAt = { x: player.x, z: player.z };
+    const caughtArea = player.area;
+    const mission = this.currentMission(player);
     player.ghost = false;
-    player.jailState = 'lockup';
-    player.lockupUntil = this.time + JAIL.lockupMs;
-    player.keyWindowUntil = this.time + JAIL.keyWindowMs;
-    player.hasKey = false;
-    player.keyTried = false;
-    player.jailAction = null;
-    player.jailActionStartedAt = 0;
-    player.jailActionUntil = 0;
-    player.phoneStashed = false;
-    player.phoneTaken = false;
-    player.phonePattern = player.phoneUsed ? [] : this.rollPhonePattern();
-    player.phoneStep = 0;
-    player.phoneHideStatus = player.phoneUsed ? 'none' : 'pending';
-    player.tonySuspicion = 0;
-    player.tonyCheck = null;
-    player.tonyCheckAt = 0;
-    player.tonyShakedownUntil = 0;
     player.moving = false;
     player.crouch = false;
     player.sprint = false;
     player.input = { ...ZERO_INPUT };
     player.inputAt = this.time;
-    player.graceUntil = 0;
-    this.say(guard, 'You’re coming with me, pal. Big Tony’s got a cell with your name on it.');
-    this.notice(player, 'Busted! Security is hauling you to Holding Cell B-2. Lift the guard’s key and match the pattern to hide your burner on the way down!');
     this.clearGuardHeat(player.id);
+
+    // Earlier catches restart the whole mission at the lobby, before the ID checkpoint.
+    if (player.missionTriesLeft > 1) {
+      player.missionTriesLeft -= 1;
+      player.missionAttempt += 1;
+      this.reviveOwnTarget(player);
+      this.resetJailState(player);
+      player.area = 'ground';
+      player.x = player.home.x;
+      player.z = player.home.z;
+      player.yaw = Math.PI;
+      player.hasId = false;
+      player.lobbyAccess = false;
+      player.failedTargetName = '';
+      player.failedMissionName = '';
+      player.failedSeconds = 0;
+      if (!this.assignContract(player, mission, true)) {
+        this.failMission(player, 'No contracts were left to assign.');
+      } else {
+        player.graceUntil = this.time + DETECTION.spawnGraceMs;
+      }
+      const triesWord = player.missionTriesLeft === 1 ? 'try' : 'tries';
+      this.say(guard, 'Not so fast — back to the lobby. Next time I’m calling 911.');
+      this.notice(
+        player,
+        `Busted on ${mission.name}! Mission restarted from the lobby with no ID. ${player.missionTriesLeft} ${triesWord} left before security calls 911 — that last catch ends the mission in jail.`,
+      );
+      this.emit({
+        type: 'event',
+        kind: 'catch',
+        playerId: player.id,
+        name: player.name,
+        area: caughtArea,
+        x: caughtAt.x,
+        z: caughtAt.z,
+        mode: 'reset',
+        triesLeft: player.missionTriesLeft,
+        t: this.time,
+      });
+      return;
+    }
+
+    // Final try: security calls 911, the mission fails, and the cell escape is the last chance out.
+    player.missionTriesLeft = 0;
+    this.failMission(player, 'Security called 911 after your last try. The mission is blown.');
+    this.resetJailState(player);
+    player.jailState = 'lockup';
+    player.lockupUntil = this.time + JAIL.lockupMs;
+    player.hasKey = false;
+    player.phoneStashed = false;
+    player.phoneTaken = false;
+    player.phonePattern = player.phoneUsed ? [] : this.rollPhonePattern();
+    player.phoneStep = 0;
+    player.phoneHideStatus = player.phoneUsed ? 'none' : 'pending';
+    player.graceUntil = 0;
+    this.say(guard, 'That’s it — I’m calling 911! You’re going away for a long time, pal.');
+    this.notice(
+      player,
+      'Last try used — security called 911 and your mission is failed. Hide your burner during booking if you can, then break out of Holding Cell B-2 any way you can.',
+    );
     this.emit({
       type: 'event',
       kind: 'catch',
       playerId: player.id,
       name: player.name,
-      area: player.area,
+      area: caughtArea,
       x: caughtAt.x,
       z: caughtAt.z,
+      mode: 'arrested',
+      triesLeft: 0,
       t: this.time,
     });
   }
@@ -1357,7 +1698,7 @@ export class Room {
   private interact(player: ServerPlayer): void {
     // --- Basement holding cell
     if (player.jailState === 'lockup') {
-      this.grabKey(player);
+      this.notice(player, 'Keep your head down during booking — hide your burner with the pattern, or sit tight.');
       return;
     }
     if (player.jailState === 'cell') {
@@ -1532,8 +1873,9 @@ export class Room {
   private closeContract(player: ServerPlayer): void {
     const npc = this.npcs.get(player.targetId ?? '');
     if (!npc || player.contractState !== 'exfil') return;
+    const mission = this.currentMission(player);
     const elapsedSeconds = Math.max(0, (this.time - player.contractStartedAt) / 1000);
-    const payout = calculatePayout({ ghost: player.ghost, elapsedSeconds });
+    const payout = calculatePayout({ ghost: player.ghost, elapsedSeconds, scale: mission.payoutScale });
     player.cash += payout.total;
     player.resultSeq++;
     player.result = {
@@ -1541,13 +1883,21 @@ export class Room {
       targetName: npc.def.name,
       timeSeconds: Math.round(elapsedSeconds * 10) / 10,
       seq: player.resultSeq,
+      missionName: mission.name,
     };
     player.contractState = 'closed';
+    player.completedMissions.add(mission.id);
+    const next = nextMission(mission.id);
+    let unlockedMsg = '';
+    if (next && next.order > player.unlockedMissionOrder) {
+      player.unlockedMissionOrder = next.order;
+      unlockedMsg = ` New mission unlocked: ${next.name} (${next.difficultyLabel}).`;
+    }
     player.mystery = false;
     player.targetHidden = false;
     player.clues = [];
     this.releaseTarget(player);
-    this.notice(player, `Contract closed for ${formatMoney(payout.total)}. Sign another whenever you're ready.`);
+    this.notice(player, `Contract closed for ${formatMoney(payout.total)}.${unlockedMsg} Pick another mission whenever you're ready.`);
     this.emit({
       type: 'event',
       kind: 'contract',
@@ -1585,17 +1935,20 @@ export class Room {
 
   private privateState(player: ServerPlayer): { you: PrivateState; notice: string | null } {
     const jailed = player.jailState !== 'none';
-    const chased = !jailed && [...this.guards.values()].some((g) => g.state === 'chase' && g.chaseId === player.id);
+    const missionFailed = player.contractState === 'failed';
+    const chased = !jailed && !missionFailed && [...this.guards.values()].some((g) => g.state === 'chase' && g.chaseId === player.id);
     let heat = chased ? 1 : 0;
-    if (!jailed && player.graceUntil <= this.time && player.contractState !== 'closed') {
+    if (!jailed && !missionFailed && player.graceUntil <= this.time && player.contractState !== 'closed') {
       for (const g of this.guards.values()) {
         if (g.state === 'chase' && g.chaseId !== player.id) continue;
         heat = Math.max(heat, g.suspicion.get(player.id) ?? 0);
       }
     }
-    if (jailed || player.graceUntil > this.time) heat = 0;
+    if (jailed || missionFailed || player.graceUntil > this.time) heat = 0;
     const elapsedSeconds =
-      player.contractState === 'closed' ? 0 : Math.max(0, (this.time - player.contractStartedAt) / 1000);
+      player.contractState === 'closed' || missionFailed
+        ? 0
+        : Math.max(0, (this.time - player.contractStartedAt) / 1000);
     const action = player.jailAction;
     const actionTotal = Math.max(1, player.jailActionUntil - player.jailActionStartedAt);
     const actionProgress = action ? clamp((this.time - player.jailActionStartedAt) / actionTotal, 0, 1) : 0;
@@ -1603,10 +1956,13 @@ export class Room {
     const inCell = player.jailState === 'cell';
     const checkActive = !!player.tonyCheck && this.time < player.tonyCheck.until;
     const shakedownMs = Math.max(0, Math.round(player.tonyShakedownUntil - this.time));
+    const sleepMs = inCell ? Math.max(0, Math.round(player.tonySleepAt - this.time)) : 0;
+    const canAct = inCell && !action && !checkActive && shakedownMs <= 0;
     let guardMood: TonyMood = 'calm';
     if (inCell) {
       if (checkActive) guardMood = 'watching';
       else if (shakedownMs > 0) guardMood = 'shakedown';
+      else if (player.tonyAsleep) guardMood = 'asleep';
       else if (player.tonySuspicion >= 18) guardMood = 'suspicious';
     }
     const notice = player.notice;
@@ -1626,12 +1982,9 @@ export class Room {
         phase: player.jailState,
         cellId: CELL_ID,
         lockupMs: player.jailState === 'lockup' ? Math.max(0, Math.round(player.lockupUntil - this.time)) : 0,
-        keyWindowMs:
-          player.jailState === 'lockup' && !player.keyTried ? Math.max(0, Math.round(player.keyWindowUntil - this.time)) : 0,
         hasKey: player.hasKey,
-        keyTried: player.keyTried,
-        canGrabKey:
-          player.jailState === 'lockup' && !player.keyTried && this.time <= player.keyWindowUntil,
+        tonyAsleep: inCell && player.tonyAsleep,
+        sleepMs,
         phonePattern: player.jailState === 'lockup' ? [...player.phonePattern] : [],
         phoneStep: player.phoneStep,
         phoneHideStatus: player.phoneHideStatus,
@@ -1647,9 +2000,12 @@ export class Room {
         action,
         actionMs: action ? Math.max(0, Math.round(player.jailActionUntil - this.time)) : 0,
         actionProgress: round(actionProgress, 3),
-        canUseKey: inCell && player.hasKey && !action && !checkActive && shakedownMs <= 0,
+        canStealKey: canAct && !player.hasKey && player.tonyAsleep,
+        canUseKey: canAct && player.hasKey,
         canUsePhone:
-          inCell && player.phoneStashed && !player.phoneUsed && !player.phoneTaken && !action && !checkActive && shakedownMs <= 0,
+          canAct && player.phoneStashed && !player.phoneUsed && !player.phoneTaken,
+        canBribe: canAct && !player.tonyAsleep && player.cash >= JAIL.bribeCost,
+        bribeCost: JAIL.bribeCost,
       },
       contract: {
         state: player.contractState,
@@ -1670,6 +2026,8 @@ export class Room {
         cluesFound,
         cluesTotal: player.clues.length,
       },
+      mission: this.missionSnapshot(player),
+      missions: this.missionBoard(player),
       notice,
       noticeSeq: player.noticeSeq,
       result: player.result,

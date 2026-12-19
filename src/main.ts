@@ -6,6 +6,7 @@ import {
   DETECTION,
   JAIL,
   formatMoney,
+  type ContractState,
   type GuardState,
   type JailAction,
   type PhoneDir,
@@ -89,6 +90,9 @@ const objectiveCard = $('objective-card');
 const objectiveMiniBadge = $('objective-mini-badge');
 const objectiveMiniText = $('objective-mini-text');
 const objectiveKicker = $('objective-kicker');
+const missionChip = $('mission-chip');
+const triesChip = $('tries-chip');
+const missionBtn = $<HTMLButtonElement>('mission-btn');
 const targetBadge = $('target-badge');
 const targetNameEl = $('target-name');
 const targetRoleEl = $('target-role');
@@ -137,15 +141,18 @@ const jailOverlay = $('jail-overlay');
 const jailGuardLine = $('jail-guard-line');
 const jailLockup = $('jail-lockup');
 const jailLockupCount = $('jail-lockup-count');
-const jailKeyFill = $('jail-key-fill');
-const jailGrabBtn = $<HTMLButtonElement>('jail-grab-btn');
-const jailGrabLabel = $('jail-grab-label');
-const jailGrabStatus = $('jail-grab-status');
 const jailCell = $('jail-cell');
 const jailCellSub = $('jail-cell-sub');
 const jailDuctBtn = $<HTMLButtonElement>('jail-duct-btn');
+const jailStealBtn = $<HTMLButtonElement>('jail-steal-btn');
+const jailStealLabel = $('jail-steal-label');
+const jailStealSub = $('jail-steal-sub');
 const jailKeyBtn = $<HTMLButtonElement>('jail-key-btn');
+const jailKeyLabel = $('jail-key-label');
 const jailKeySub = $('jail-key-sub');
+const jailBribeBtn = $<HTMLButtonElement>('jail-bribe-btn');
+const jailBribeSub = $('jail-bribe-sub');
+const jailGiveupBtn = $<HTMLButtonElement>('jail-giveup-btn');
 const jailPhoneBtn = $<HTMLButtonElement>('jail-phone-btn');
 const jailPhoneSub = $('jail-phone-sub');
 const jailEscaping = $('jail-escaping');
@@ -172,6 +179,10 @@ const jailCoolBtn = $<HTMLButtonElement>('jail-cool-btn');
 const jailShakedown = $('jail-shakedown');
 const jailShakedownCount = $('jail-shakedown-count');
 
+const missionOverlay = $('mission-overlay');
+const missionCloseBtn = $<HTMLButtonElement>('mission-close-btn');
+const missionListEl = $('mission-list');
+
 const dossierOverlay = $('dossier-overlay');
 const dossierCloseBtn = $<HTMLButtonElement>('dossier-close-btn');
 const dossierTitle = $('dossier-title');
@@ -182,6 +193,9 @@ const dossierAgentMotive = $('dossier-agent-motive');
 const dossierTargetBody = $('dossier-target-body');
 
 const resultOverlay = $('result-overlay');
+const resultKicker = $('result-kicker');
+const resultTitlePrefix = $('result-title-prefix');
+const resultReason = $('result-reason');
 const resultTarget = $('result-target');
 const resultTotal = $('result-total');
 const resultBase = $('result-base');
@@ -227,7 +241,7 @@ interface PlayerView {
   sprint: boolean;
   netMoving: boolean;
   jailed: boolean;
-  contractState: 'active' | 'exfil' | 'closed';
+  contractState: ContractState;
   selfMoving: boolean;
   animCrouch: boolean;
 }
@@ -301,6 +315,9 @@ let lastNoticeSeq = 0;
 let lastResultSeq = 0;
 let currentArea: AreaId = 'ground';
 let resultOpen = false;
+let resultFailed = false;
+let openedResultSeq = 0;
+let missionBoardOpen = false;
 let dossierOpen = false;
 let basementActive = false;
 let basementFocus: { x: number; z: number; yaw: number } | null = null;
@@ -372,7 +389,7 @@ function movementInputHeld(): boolean {
 
 /** Send a stop immediately on release so slow frames cannot leave the server applying stale movement input. */
 function flushStopInput(): void {
-  if (!joined || basementActive || resultOpen || dossierOpen) return;
+  if (!joined || basementActive || resultOpen || dossierOpen || missionBoardOpen) return;
   if (movementInputHeld()) return;
   moveBasis.active = false;
   inputAcc = 0;
@@ -436,7 +453,7 @@ function updateJoystickFromPointer(e: PointerEvent): void {
 }
 
 joystickZone.addEventListener('pointerdown', (e) => {
-  if (!joined || basementActive || resultOpen || dossierOpen) return;
+  if (!joined || basementActive || resultOpen || dossierOpen || missionBoardOpen) return;
   if (joyPointer !== null) return; // keep the first finger steering; other fingers hit action buttons
   e.preventDefault();
   e.stopPropagation();
@@ -515,6 +532,21 @@ view.scene.add(targetArrow);
 
 const basementGuardRig = createGuardRig('tony', 3);
 basementGuardRig.root.visible = false;
+const tonyKeyRing = new THREE.Group();
+{
+  const keyMat = new THREE.MeshBasicMaterial({ color: '#ffcc33', toneMapped: false });
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.024, 6, 14), keyMat);
+  ring.position.set(0.38, 0.93, 0.15);
+  ring.rotation.y = Math.PI / 2;
+  tonyKeyRing.add(ring);
+  for (let i = 0; i < 3; i++) {
+    const key = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.17, 0.03), keyMat);
+    key.position.set(0.385 + i * 0.012, 0.8, 0.1 + i * 0.055);
+    key.rotation.z = (i - 1) * 0.14;
+    tonyKeyRing.add(key);
+  }
+}
+basementGuardRig.root.add(tonyKeyRing);
 view.scene.add(basementGuardRig.root);
 
 function createClueMarker(x: number, z: number, area: AreaId): ClueMarkerView {
@@ -787,7 +819,12 @@ function applyWelcome(msg: Extract<ServerMessage, { type: 'welcome' }>): void {
   privateState = null;
   lastNoticeSeq = 0;
   lastResultSeq = 0;
+  openedResultSeq = 0;
   resultOpen = false;
+  resultFailed = false;
+  missionBoardOpen = false;
+  missionListEl.dataset.sig = '';
+  resultOverlay.classList.remove('failed');
   dossierOpen = false;
   inputAcc = 0;
   hadLobbyAccess = false;
@@ -842,6 +879,7 @@ function applyWelcome(msg: Extract<ServerMessage, { type: 'welcome' }>): void {
   agentCountEl.textContent = String(msg.players.length);
   resultOverlay.classList.add('hidden');
   jailOverlay.classList.add('hidden');
+  missionOverlay.classList.add('hidden');
   dossierOverlay.classList.add('hidden');
   touchControls.classList.add('hidden');
   feedEl.innerHTML = '';
@@ -936,6 +974,7 @@ function applyState(msg: StateMessage): void {
 
   agentCountEl.textContent = String(msg.players.length);
   privateState = you;
+  if (missionBoardOpen) renderMissionBoard();
   if (jailedNow !== basementActive) setBasementVisual(jailedNow);
   if (you.lobbyAccess && !hadLobbyAccess && currentArea === 'ground') view.world.openGate(3.8);
   hadLobbyAccess = you.lobbyAccess;
@@ -956,9 +995,12 @@ function applyState(msg: StateMessage): void {
   }
   if (you.result && you.result.seq > lastResultSeq) {
     lastResultSeq = you.result.seq;
-    openResult(you.result);
+    // A failed mission stays behind the jailbreak overlay; show it once the cell is behind you.
+    if (!(you.result.failed && jailedNow)) openResult(you.result);
   } else if (!you.result && resultOpen) {
     closeResult();
+  } else if (you.result && you.result.failed && !jailedNow && !resultOpen && you.result.seq > openedResultSeq) {
+    openResult(you.result);
   }
 }
 
@@ -995,23 +1037,38 @@ function handleEvent(ev: GameEvent): void {
       if (ev.area === currentArea) view.fx.caught(ev.x, ev.z);
       if (mine) {
         audio.play('caught');
-        view.addShake(0.46);
+        view.addShake(ev.mode === 'arrested' ? 0.55 : 0.3);
         keys.clear();
         resetJoystick();
-        pushFeed('🚓', 'Security hauled <b>you</b> to Holding Cell B-2!', 'alarm');
+        if (ev.mode === 'arrested') {
+          pushFeed('🚨', 'Last try used — security called <b>911</b>! Break out of Holding Cell B-2 to escape.', 'alarm');
+        } else {
+          const triesWord = ev.triesLeft === 1 ? 'try' : 'tries';
+          pushFeed('🚓', `Caught! Restarted at the lobby with no ID — <b>${ev.triesLeft} ${triesWord}</b> left before 911.`, 'alarm');
+        }
+      } else if (ev.mode === 'arrested') {
+        pushFeed('🚨', `Security called 911 on <b>${escapeHtml(ev.name)}</b> — their mission is blown.`, 'alarm');
       } else {
-        pushFeed('🚓', `Security hauled <b>${escapeHtml(ev.name)}</b> down to the basement.`, 'alarm');
+        const triesWord = ev.triesLeft === 1 ? 'try' : 'tries';
+        pushFeed('🚓', `<b>${escapeHtml(ev.name)}</b> got caught and restarted at the lobby (${ev.triesLeft} ${triesWord} left).`, 'alarm');
       }
       break;
     }
     case 'escape': {
       const mine = ev.playerId === myId;
-      const methodName = ev.method === 'duct' ? 'duct' : ev.method === 'key' ? 'stolen key' : 'burner phone';
+      const methodName =
+        ev.method === 'duct'
+          ? 'duct'
+          : ev.method === 'key'
+            ? 'stolen keys'
+            : ev.method === 'bribe'
+              ? 'Big Tony bribe'
+              : 'burner phone';
       if (mine) {
         audio.play('escape');
         lastEscapeAction = null;
         moveBasis.active = false;
-        pushFeed('🪤', `You broke out through the <b>${methodName}</b>. Back to work.`, 'success');
+        pushFeed('🪤', `You broke out using the <b>${methodName}</b>. Pick a new mission from the board.`, 'success');
       } else {
         audio.play('notice');
         pushFeed('🪤', `<b>${escapeHtml(ev.name)}</b> broke out of Holding Cell B-2 (${methodName}).`, 'leave');
@@ -1154,6 +1211,9 @@ function leaveToMenu(reason: string): void {
   connecting = false;
   myId = null;
   resultOpen = false;
+  resultFailed = false;
+  openedResultSeq = 0;
+  missionBoardOpen = false;
   dossierOpen = false;
   lastState = null;
   privateState = null;
@@ -1171,6 +1231,9 @@ function leaveToMenu(reason: string): void {
   hudEl.classList.add('hidden');
   muteFab.classList.add('hidden');
   resultOverlay.classList.add('hidden');
+  resultOverlay.classList.remove('failed');
+  missionOverlay.classList.add('hidden');
+  missionListEl.dataset.sig = '';
   dossierOverlay.classList.add('hidden');
   jailOverlay.classList.add('hidden');
   touchControls.classList.add('hidden');
@@ -1426,6 +1489,72 @@ function renderAgentSelection(): void {
   setText(agentStoryMotive, agent.motive);
 }
 
+// ------------------------------------------------------------ mission board
+
+function renderMissionBoard(): void {
+  const you = privateState;
+  if (!you) return;
+  const sig = `v1|${you.missions.map((m) => `${m.id}:${m.unlocked ? 1 : 0}:${m.completed ? 1 : 0}:${m.current ? 1 : 0}`).join('|')}`;
+  if (missionListEl.dataset.sig === sig) return;
+  missionListEl.dataset.sig = sig;
+  missionListEl.innerHTML = you.missions
+    .map((m) => {
+      const state = m.current ? 'CURRENT' : m.completed ? 'COMPLETED' : m.unlocked ? 'UNLOCKED' : 'LOCKED';
+      const triesWord = m.tries === 1 ? 'try' : 'tries';
+      const targetMeta = m.mystery ? `${m.clueCount} clues · unknown target` : 'known target';
+      const btnLabel = m.current ? 'RESTART MISSION' : 'ACCEPT MISSION';
+      return `<article class="mission-item diff-${m.difficulty}${m.unlocked ? '' : ' locked'}${m.current ? ' current' : ''}${m.completed ? ' completed' : ''}">
+        <div class="mission-item-head">
+          <span class="mission-order">${String(m.order).padStart(2, '0')}</span>
+          <div class="mission-item-title"><b>${escapeHtml(m.name)}</b><small>${escapeHtml(m.codename)}</small></div>
+          <span class="mission-diff">${escapeHtml(m.difficultyLabel)}</span>
+        </div>
+        <p class="mission-brief">${escapeHtml(m.brief)}</p>
+        <div class="mission-meta">
+          <span>🏢 ${escapeHtml(areaDef(m.targetArea).fullName)}</span>
+          <span>🎯 ${escapeHtml(targetMeta)}</span>
+          <span>🎲 ${m.tries} ${triesWord}</span>
+          <span>💰 ×${m.payoutScale}</span>
+          <span class="mission-state">${m.current ? 'CURRENT' : m.completed ? 'COMPLETED ✓' : m.unlocked ? 'UNLOCKED' : 'LOCKED 🔒'}</span>
+        </div>
+        <button class="mission-pick" type="button" data-mission-id="${escapeHtml(m.id)}" ${m.unlocked ? '' : 'disabled'}>
+          ${m.unlocked ? btnLabel : `LOCKED — CLEAR PREVIOUS MISSION`}
+        </button>
+      </article>`;
+    })
+    .join('');
+}
+
+function openMissionBoard(): void {
+  if (!joined || !privateState || basementActive) return;
+  audio.unlock();
+  audio.play('click');
+  keys.clear();
+  resetJoystick();
+  closeDossier();
+  if (resultOpen) closeResult();
+  missionBoardOpen = true;
+  renderMissionBoard();
+  missionOverlay.classList.remove('hidden');
+}
+
+function closeMissionBoard(): void {
+  if (!missionBoardOpen) {
+    missionOverlay.classList.add('hidden');
+    return;
+  }
+  missionBoardOpen = false;
+  missionOverlay.classList.add('hidden');
+  audio.play('click');
+  keys.clear();
+}
+
+function requestMission(missionId: string): void {
+  audio.unlock();
+  sendMessage({ type: 'select_mission', missionId });
+  closeMissionBoard();
+}
+
 // -------------------------------------------------------------- dossier
 
 function updateDossierContent(): void {
@@ -1452,20 +1581,22 @@ function updateDossierContent(): void {
       c.state === 'exfil'
         ? '<div class="objective-status">Target is off the org chart. Reach the green extraction elevator in the Ground Floor lobby and press <b>E</b> to cash out.</div>'
         : c.state === 'closed'
-          ? '<div class="objective-status">Contract closed. Sign the next one from the objective card.</div>'
-          : '';
+          ? '<div class="objective-status">Contract closed. Open the Mission Board to pick your next mission.</div>'
+          : c.state === 'failed'
+            ? '<div class="objective-status">Mission failed — security called 911. Open the Mission Board to pick another mission.</div>'
+            : '';
     dossierTargetBody.innerHTML = `<div class="dossier-head"><span class="target-badge">${c.targetId ? 'TARGET' : 'TARGET'}</span><div><h2>${escapeHtml(targetDef.name)}</h2><span>${escapeHtml(targetDef.role)}</span></div></div><p class="dossier-text">${escapeHtml(targetDef.bio)}</p><p class="dossier-motive"><b>THE SIN · WHY THEY'RE ON THE LIST</b><span>${escapeHtml(targetDef.sin)}</span></p>${status}`;
     return;
   }
-  if (c.state === 'closed') {
-    dossierTargetBody.innerHTML = '<div class="dossier-mystery">Contract closed. Sign your next contract to get a fresh target file.</div>';
+  if (c.state === 'closed' || c.state === 'failed') {
+    dossierTargetBody.innerHTML = '<div class="dossier-mystery">No live contract. Open the Mission Board to choose your next mission and get a fresh target file.</div>';
   } else {
-    dossierTargetBody.innerHTML = '<div class="dossier-mystery">Target file unavailable. Finish your current contract or sign a new one.</div>';
+    dossierTargetBody.innerHTML = '<div class="dossier-mystery">Target file unavailable. Open the Mission Board to choose a mission.</div>';
   }
 }
 
 function openDossier(): void {
-  if (!joined || !privateState || resultOpen || basementActive) return;
+  if (!joined || !privateState || resultOpen || basementActive || missionBoardOpen) return;
   dossierOpen = true;
   keys.clear();
   resetJoystick();
@@ -1494,37 +1625,47 @@ function toggleDossier(): void {
 // ------------------------------------------------------------ result overlays
 
 function openResult(result: NonNullable<PrivateState['result']>): void {
+  openedResultSeq = result.seq;
   resultOpen = true;
+  resultFailed = !!result.failed;
   keys.clear();
   resetJoystick();
   touchCrouch = false;
   touchSprint = false;
   syncTouchToggles();
   closeDossier();
+  resultOverlay.classList.toggle('failed', resultFailed);
+  resultOverlay.querySelector('.result-card')?.classList.toggle('failed', resultFailed);
+  resultKicker.textContent = resultFailed
+    ? 'MISSION FAILED · 911 CALLED'
+    : `CONTRACT CLOSED${result.missionName ? ` · ${result.missionName.toUpperCase()}` : ''}`;
+  resultTitlePrefix.textContent = resultFailed ? 'Burned: ' : 'Target: ';
   resultTarget.textContent = result.targetName;
-  resultTotal.textContent = formatMoney(result.total);
+  resultReason.textContent = resultFailed
+    ? `${result.reason ?? 'Security called 911. The mission is blown.'}${result.missionName ? ` Mission: ${result.missionName}.` : ''}`
+    : '';
+  resultReason.classList.toggle('hidden', !resultFailed);
+  resultTotal.textContent = resultFailed ? 'NO PAYOUT' : formatMoney(result.total);
   resultBase.textContent = formatMoney(result.base);
-  resultGhost.textContent = result.ghost > 0 ? formatMoney(result.ghost) : 'Missed';
+  resultGhost.textContent = result.ghost > 0 ? formatMoney(result.ghost) : resultFailed ? '—' : 'Missed';
   resultSpeed.textContent = formatMoney(result.speed);
   resultTime.textContent = `${result.timeSeconds.toFixed(1)}s`;
+  setHtml(nextContractBtn, `MISSION BOARD <span class="btn-arrow">→</span>`);
   resultOverlay.classList.remove('hidden');
-  audio.play('success');
-  view.addShake(0.15);
+  if (resultFailed) audio.play('deny');
+  else {
+    audio.play('success');
+    view.addShake(0.15);
+  }
   window.setTimeout(() => nextContractBtn.focus({ preventScroll: true }), 70);
 }
 
 function closeResult(): void {
   resultOpen = false;
+  resultFailed = false;
   resultOverlay.classList.add('hidden');
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   keys.clear();
-}
-
-function requestNextContract(): void {
-  audio.unlock();
-  audio.play('click');
-  sendMessage({ type: 'next_contract' });
-  closeResult();
 }
 
 // ------------------------------------------------------------------ inputs
@@ -1595,13 +1736,26 @@ window.addEventListener('keydown', (event) => {
   const target = event.target as HTMLElement | null;
   if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
 
+  if (event.code === 'Escape' && missionBoardOpen) {
+    event.preventDefault();
+    closeMissionBoard();
+    return;
+  }
   if (event.code === 'Escape' && dossierOpen) {
     event.preventDefault();
     closeDossier();
     return;
   }
+  if (event.code === 'KeyM' && !event.repeat) {
+    if (joined && !resultOpen && !basementActive && !dossierOpen) {
+      event.preventDefault();
+      if (missionBoardOpen) closeMissionBoard();
+      else openMissionBoard();
+    }
+    return;
+  }
   if (event.code === 'KeyI' && !event.repeat) {
-    if (joined && !resultOpen && !basementActive) {
+    if (joined && !resultOpen && !basementActive && !missionBoardOpen) {
       event.preventDefault();
       audio.unlock();
       toggleDossier();
@@ -1609,14 +1763,14 @@ window.addEventListener('keydown', (event) => {
     return;
   }
   if (event.code === 'KeyH' && !event.repeat) {
-    if (joined && !dossierOpen && !resultOpen && !basementActive) {
+    if (joined && !dossierOpen && !resultOpen && !missionBoardOpen && !basementActive) {
       event.preventDefault();
       toggleHudMinimal();
     }
     return;
   }
   if (event.code === 'KeyC' && !event.repeat) {
-    if (joined && !dossierOpen && !resultOpen && !basementActive) {
+    if (joined && !dossierOpen && !resultOpen && !missionBoardOpen && !basementActive) {
       event.preventDefault();
       audio.unlock();
       audio.play('click');
@@ -1624,22 +1778,13 @@ window.addEventListener('keydown', (event) => {
     }
     return;
   }
-  if (!joined || dossierOpen || resultOpen) return;
+  if (!joined || dossierOpen || resultOpen || missionBoardOpen) return;
 
   const jail = privateState?.jail;
   if (jail && jail.phase !== 'none') {
     if (event.repeat) return;
     const code = event.code;
     if (jail.phase === 'lockup') {
-      if (code === 'KeyE' || code === 'KeyF' || code === 'Digit1') {
-        event.preventDefault();
-        if (jail.canGrabKey) {
-          audio.unlock();
-          audio.play('click');
-          sendMessage({ type: 'action', kind: 'grab_key' });
-        }
-        return;
-      }
       const dir = PHONE_KEY_DIRS[code];
       if (dir && jail.phoneHideStatus === 'pending') {
         event.preventDefault();
@@ -1662,8 +1807,10 @@ window.addEventListener('keydown', (event) => {
       if (jail.action) return;
       let kind: ActionKind | null = null;
       if (code === 'KeyE' || code === 'Digit1' || code === 'Space') kind = 'escape_duct';
-      else if ((code === 'KeyF' || code === 'Digit2') && jail.canUseKey) kind = 'escape_key';
-      else if ((code === 'KeyQ' || code === 'Digit3') && jail.canUsePhone) kind = 'escape_phone';
+      else if (code === 'KeyF' || code === 'Digit2') {
+        if (jail.canStealKey || (jail.hasKey && jail.canUseKey)) kind = jail.hasKey ? 'escape_key' : 'jail_key';
+      } else if ((code === 'KeyQ' || code === 'Digit3') && jail.canUsePhone) kind = 'escape_phone';
+      else if ((code === 'KeyB' || code === 'Digit4') && jail.canBribe) kind = 'escape_bribe';
       if (kind) {
         event.preventDefault();
         audio.unlock();
@@ -1792,12 +1939,24 @@ for (const btn of panelToggleBtns) {
   });
 }
 
-signNextBtn.addEventListener('click', requestNextContract);
-nextContractBtn.addEventListener('click', requestNextContract);
+signNextBtn.addEventListener('click', openMissionBoard);
+nextContractBtn.addEventListener('click', openMissionBoard);
 walkBtn.addEventListener('click', () => {
   audio.unlock();
   audio.play('click');
   closeResult();
+});
+missionBtn.addEventListener('click', openMissionBoard);
+missionCloseBtn.addEventListener('click', closeMissionBoard);
+missionOverlay.addEventListener('click', (event) => {
+  if (event.target === missionOverlay) closeMissionBoard();
+});
+missionListEl.addEventListener('click', (event) => {
+  const target = event.target as HTMLElement | null;
+  const btn = target?.closest<HTMLButtonElement>('button[data-mission-id]');
+  if (!btn || btn.disabled) return;
+  const missionId = btn.dataset.missionId;
+  if (missionId) requestMission(missionId);
 });
 
 // Dossier modal
@@ -1813,10 +1972,20 @@ dossierOverlay.addEventListener('click', (event) => {
 });
 
 // Jail buttons — immediate pointerdown so multi-touch and timed reactions feel snappy.
-bindPress(jailGrabBtn, () => {
+bindPress(jailStealBtn, () => {
   audio.unlock();
   audio.play('click');
-  sendAction('grab_key');
+  sendAction('jail_key');
+});
+bindPress(jailBribeBtn, () => {
+  audio.unlock();
+  audio.play('click');
+  sendAction('escape_bribe');
+});
+bindPress(jailGiveupBtn, () => {
+  audio.unlock();
+  audio.play('click');
+  sendAction('give_up');
 });
 for (const btn of jailPatternBtns) {
   bindPress(btn, () => {
@@ -1939,7 +2108,7 @@ function updateGame(dt: number): void {
   const self = myId ? playerViews.get(myId) ?? null : null;
   const jail = privateState?.jail ?? null;
   const jailed = !!jail && jail.phase !== 'none';
-  const active = joined && !!self && !resultOpen && !jailed && !dossierOpen;
+  const active = joined && !!self && !resultOpen && !jailed && !dossierOpen && !missionBoardOpen;
   let input: ClientInput = ZERO_INPUT;
   if (active) input = readInput();
 
@@ -2025,23 +2194,30 @@ function updateGame(dt: number): void {
     const playerPose = self?.rig.root.position;
     const lookX = playerPose ? playerPose.x : ga.x + Math.sin(ga.yaw);
     const lookZ = playerPose ? playerPose.z : ga.z + Math.cos(ga.yaw);
-    // Calm: turned toward his donuts. Suspicious/watching: turns and leans toward the cell.
+    // Calm/asleep: turned toward his donuts. Suspicious/watching: turns and leans toward the cell.
     const targetYaw =
-      mood === 'calm'
+      mood === 'calm' || mood === 'asleep'
         ? ga.yaw - 0.95
         : mood === 'suspicious'
           ? ga.yaw - 0.22
           : Math.atan2(lookX - ga.x, lookZ - ga.z);
     basementGuardYaw = lerpAngle(basementGuardYaw, targetYaw, 1 - Math.exp(-dt * 5.5));
-    const lean = mood === 'watching' ? 0.42 : mood === 'shakedown' ? 0.68 : mood === 'suspicious' ? 0.18 : 0;
+    const lean = mood === 'watching' ? 0.42 : mood === 'shakedown' ? 0.68 : mood === 'suspicious' ? 0.18 : mood === 'asleep' ? 0.26 : 0;
     const gx = ga.x + Math.sin(ga.yaw) * lean;
     const gz = ga.z + Math.cos(ga.yaw) * lean;
-    const bounce = mood === 'watching' || mood === 'shakedown' ? Math.abs(Math.sin(clientTime * 8)) * 0.06 : 0;
+    const bounce =
+      mood === 'watching' || mood === 'shakedown'
+        ? Math.abs(Math.sin(clientTime * 8)) * 0.06
+        : mood === 'asleep'
+          ? Math.sin(clientTime * 1.5) * 0.025
+          : 0;
     basementGuardRig.root.visible = true;
-    basementGuardRig.root.position.set(gx, bounce, gz);
+    basementGuardRig.root.position.set(gx, Math.max(0, bounce), gz);
     basementGuardRig.root.rotation.y = basementGuardYaw;
     basementGuardRig.update(dt, { moving: false, sprint: mood === 'watching' || mood === 'shakedown', time: clientTime });
-    const doorOpen = jail && (jail.action === 'key' || jail.action === 'phone') ? jail.actionProgress : 0;
+    tonyKeyRing.visible = !!jail && jail.phase === 'cell' && !jail.hasKey && mood !== 'shakedown';
+    const doorOpen =
+      jail && (jail.action === 'key' || jail.action === 'phone' || jail.action === 'bribe') ? jail.actionProgress : 0;
     view.basement.setDoorOpenness(doorOpen);
   } else {
     for (const n of npcViews.values()) n.rig.root.visible = n.alive && n.area === currentArea;
@@ -2105,7 +2281,7 @@ function updateGame(dt: number): void {
 // ------------------------------------------------------------- HUD + labels
 
 function computeHint(me: PlayerView, you: PrivateState): HintResult | null {
-  if (resultOpen || dossierOpen || view.menuMode) return null;
+  if (resultOpen || dossierOpen || missionBoardOpen || view.menuMode) return null;
   const c = you.contract;
   const area = you.area;
   if (c.state === 'exfil' && area === 'ground' && inExtractionZone(me.x, me.z)) {
@@ -2125,7 +2301,7 @@ function computeHint(me: PlayerView, you: PrivateState): HintResult | null {
     }
     return { text: `Elevator to ${areaDef(tp.destArea).shortName}`, cls: 'extract', touchSub: 'RIDE' };
   }
-  if (area === 'ground' && !you.lobbyAccess && c.state !== 'exfil') {
+  if (area === 'ground' && !you.lobbyAccess && c.state !== 'exfil' && c.state !== 'closed' && c.state !== 'failed') {
     const dKiosk = Math.hypot(me.x - KIOSK_POS.x, me.z - KIOSK_POS.z);
     const dGate = Math.hypot(me.x - GATE_POS.x, me.z - GATE_POS.z);
     if (dKiosk <= CHECKPOINT_RANGE) {
@@ -2308,12 +2484,14 @@ function updateLabels(): void {
           ? 'BIG TONY · SHAKEDOWN'
           : mood === 'suspicious'
             ? 'BIG TONY · SUSPICIOUS'
-            : 'BIG TONY';
+            : mood === 'asleep'
+              ? 'BIG TONY · ASLEEP 💤'
+              : 'BIG TONY';
     const gp = basementGuardRig.root.position;
     specs.push({
       key: 'tony',
       html: label,
-      className: `guard ${mood === 'watching' || mood === 'shakedown' ? 'chase' : mood === 'suspicious' ? 'suspicious' : 'patrol'}`,
+      className: `guard ${mood === 'watching' || mood === 'shakedown' ? 'chase' : mood === 'suspicious' ? 'suspicious' : mood === 'asleep' ? 'asleep' : 'patrol'}`,
       x: gp.x,
       y: 2.76,
       z: gp.z,
@@ -2375,6 +2553,10 @@ function updateJailUi(jail: PrivateState['jail']): void {
     defaultLine = 'Big Tony: “I know something’s going on in there!”';
   } else if (mood === 'suspicious') {
     defaultLine = 'Big Tony: “You’re awfully quiet in there…”';
+  } else if (mood === 'asleep') {
+    defaultLine = escaping
+      ? 'Big Tony: *snoring softly* “Zzz… donuts…”'
+      : 'Big Tony: *slumped at his desk, snoring* “Zzz… five more minutes…”';
   } else if (escaping) {
     defaultLine = 'Big Tony: “Take your time. I’m right here.”';
   } else {
@@ -2394,11 +2576,21 @@ function updateJailUi(jail: PrivateState['jail']): void {
     tonyFill.style.width = `${Math.max(0, Math.min(100, jail.suspicion))}%`;
     tonyMeter.classList.toggle('watching', mood === 'watching');
     tonyMeter.classList.toggle('shakedown', mood === 'shakedown');
+    tonyMeter.classList.toggle('asleep', mood === 'asleep');
     tonyMood.className = `tony-mood ${mood}`;
     setText(
       tonyMood,
-      mood === 'watching' ? 'WATCHING YOU!' : mood === 'shakedown' ? 'SHAKEDOWN!' : mood === 'suspicious' ? 'SIDE-EYE' : 'CALM',
+      mood === 'watching'
+        ? 'WATCHING YOU!'
+        : mood === 'shakedown'
+          ? 'SHAKEDOWN!'
+          : mood === 'suspicious'
+            ? 'SIDE-EYE'
+            : mood === 'asleep'
+              ? 'ASLEEP 💤'
+              : 'CALM',
     );
+    const wakeSecs = (jail.sleepMs / 1000).toFixed(1);
     const moodSub =
       mood === 'watching'
         ? 'He’s staring right at you — answer him fast!'
@@ -2406,7 +2598,11 @@ function updateJailUi(jail: PrivateState['jail']): void {
           ? 'He’s tearing the cell apart. Sit tight until he backs off.'
           : mood === 'suspicious'
             ? 'He’s getting suspicious — keep it quiet and watch for a reaction prompt.'
-            : 'He’s half-watching the cell. Start an escape and act natural when he looks.';
+            : mood === 'asleep'
+              ? jail.hasKey
+                ? `He’s out cold — unlock the cell now! (${wakeSecs}s until he stirs)`
+                : `He’s out cold! Steal the keys from his belt through the bars. (${wakeSecs}s)`
+              : `He’s half-watching the cell. He nods off soon — or start an escape and act natural. (${wakeSecs}s)`;
     setText(tonySub, moodSub);
     if (checkActive) {
       const meta = checkMeta(jail.checkKind);
@@ -2422,24 +2618,6 @@ function updateJailUi(jail: PrivateState['jail']): void {
 
   if (jail.phase === 'lockup') {
     setText(jailLockupCount, (jail.lockupMs / 1000).toFixed(1));
-    const pct = Math.max(0, Math.min(1, jail.keyWindowMs / JAIL.keyWindowMs)) * 100;
-    jailKeyFill.style.width = `${pct.toFixed(1)}%`;
-    const grabbed = jail.hasKey;
-    const missed = jail.keyTried || (!jail.canGrabKey && jail.keyWindowMs <= 0);
-    jailGrabBtn.disabled = !jail.canGrabKey;
-    jailGrabBtn.classList.toggle('grabbed', grabbed);
-    setText(jailGrabLabel, grabbed ? 'KEY LIFTED ✓' : missed ? 'KEY MISSED' : 'GRAB THE KEY');
-    setText(
-      jailGrabStatus,
-      grabbed
-        ? 'Nice hands! Use it on the cell door once you’re locked in.'
-        : jail.canGrabKey
-          ? 'Now! Swipe the key clipped to Big Tony’s belt.'
-          : missed
-            ? 'Too slow — he swatted your hand away. Find another way out.'
-            : 'Key is clipped to his belt…',
-    );
-
     const status = jail.phoneHideStatus;
     jailPhoneHide.classList.toggle('is-hidden', status === 'hidden');
     jailPhoneHide.classList.toggle('is-seen', status === 'seen');
@@ -2474,26 +2652,46 @@ function updateJailUi(jail: PrivateState['jail']): void {
   }
 
   if (jail.phase === 'cell' && !escaping) {
-    let sub = 'Every cell has a weak spot. The duct always works — act natural when Big Tony looks.';
+    let sub = 'Big Tony has the keys. Wait for him to nod off and steal them through the bars, or pick another way out.';
     if (checkActive) sub = 'Big Tony is staring right at you — act natural first!';
     else if (shakedown) sub = 'Big Tony is shaking down the cell — sit tight until he backs off.';
-    else if (jail.hasKey) sub = 'Your stolen key is ready — unlock fast and act natural if he hears it.';
-    else if (jail.canUsePhone) sub = 'Your burner is hidden on you — call for backup, or take the duct.';
-    else if (jail.phoneTaken) sub = 'He took your burner. The duct always works — just act natural when he looks.';
+    else if (jail.hasKey) sub = 'You have Big Tony’s keys — unlock fast and act natural if he hears the jingle.';
+    else if (jail.tonyAsleep) sub = 'Big Tony is asleep behind the bars! Steal his keys first, then unlock the cell — or take another route.';
+    else if (jail.canUsePhone || jail.canBribe) sub = 'Big Tony is awake. Bribe him, call your fixer, crawl the duct — or wait for him to nod off and take his keys.';
+    else if (jail.phoneTaken) sub = 'He took your burner. The duct always works — or wait for him to fall asleep and steal his keys.';
     setText(jailCellSub, sub);
+    const cash = privateState?.cash ?? 0;
     jailDuctBtn.disabled = checkActive || shakedown;
+    jailStealBtn.disabled = !jail.canStealKey;
+    if (jail.hasKey) {
+      setText(jailStealLabel, 'KEYS IN HAND ✓');
+      setText(jailStealSub, 'Use the cell door unlock below');
+    } else {
+      setText(jailStealLabel, 'STEAL KEYS FROM BIG TONY');
+      setText(
+        jailStealSub,
+        jail.tonyAsleep
+          ? checkActive || shakedown
+            ? 'Not now — wait for your chance'
+            : 'He’s asleep! Reach through the bars · 1.6s'
+          : 'Big Tony is awake — wait for him to nod off',
+      );
+    }
     jailKeyBtn.disabled = !jail.canUseKey;
-    jailPhoneBtn.disabled = !jail.canUsePhone;
+    setText(jailKeyLabel, jail.hasKey ? 'UNLOCK WITH STOLEN KEY' : 'UNLOCK WITH STOLEN KEY');
+    setText(jailKeySub, jail.hasKey ? 'Unlock the cell door · risky · 1.2s' : 'Steal the keys while Big Tony sleeps');
+    jailBribeBtn.disabled = !jail.canBribe;
     setText(
-      jailKeySub,
-      jail.canUseKey
-        ? 'Stolen key ready · risky · 1.2s'
-        : jail.hasKey
-          ? 'Stolen key ready'
-          : jail.keyTried
-            ? 'No key — missed the grab or lost it'
-            : 'No key',
+      jailBribeSub,
+      jail.tonyAsleep
+        ? 'Big Tony is asleep — he can’t take a bribe'
+        : checkActive || shakedown
+          ? 'Wait until he’s paying attention again'
+          : cash < jail.bribeCost
+            ? `Needs ${formatMoney(jail.bribeCost)} — you have ${formatMoney(cash)}`
+            : `Pay ${formatMoney(jail.bribeCost)} · he looks the other way · 1.5s`,
     );
+    jailPhoneBtn.disabled = !jail.canUsePhone;
     setText(
       jailPhoneSub,
       jail.canUsePhone
@@ -2504,12 +2702,23 @@ function updateJailUi(jail: PrivateState['jail']): void {
             ? 'You failed to hide it'
             : 'No burner hidden before lockup',
     );
+    jailGiveupBtn.disabled = false;
   }
 
   if (escaping && jail.action) {
     if (jail.action !== lastEscapeAction) {
       lastEscapeAction = jail.action;
-      audio.play(jail.action === 'phone' ? 'phone' : jail.action === 'key' ? 'unlock' : 'crawl');
+      audio.play(
+        jail.action === 'phone'
+          ? 'phone'
+          : jail.action === 'key'
+            ? 'unlock'
+            : jail.action === 'steal'
+              ? 'click'
+              : jail.action === 'bribe'
+                ? 'unlock'
+                : 'crawl',
+      );
     }
     const info: Record<JailAction, { title: string; text: string; idleBark: string }> = {
       duct: {
@@ -2526,6 +2735,16 @@ function updateJailUi(jail: PrivateState['jail']): void {
         title: 'CALLING YOUR FIXER…',
         text: 'Keep your voice down — Big Tony is at his desk.',
         idleBark: 'Big Tony: “Who keeps calling this cell?”',
+      },
+      steal: {
+        title: 'STEALING BIG TONY’S KEYS…',
+        text: 'Reach through the bars — if he wakes up, he’ll slap your hand away.',
+        idleBark: 'Big Tony: *snoring* “Zzz… donuts…”',
+      },
+      bribe: {
+        title: 'SLIPPING BIG TONY $5,000…',
+        text: 'He’s weighing the cash against his pension…',
+        idleBark: 'Big Tony: *fans the bills* “Hmm… haven’t seen anything.”',
       },
     };
     const meta = info[jail.action];
@@ -2549,6 +2768,15 @@ function updateHud(): void {
   appEl.classList.toggle('jailed', jailed);
   updateJailUi(jail);
 
+  // ---- mission chips
+  const mission = you.mission;
+  setText(missionChip, `${mission.name.toUpperCase()} · ${mission.difficultyLabel}`);
+  const triesWord = mission.triesLeft === 1 ? 'TRY' : 'TRIES';
+  setText(triesChip, `${mission.triesLeft}/${mission.triesMax} ${triesWord} LEFT`);
+  triesChip.classList.toggle('last', mission.triesLeft <= 1);
+  triesChip.dataset.difficulty = String(mission.difficulty);
+  missionBtn.disabled = jailed;
+
   // ---- objective card
   let cardClass = '';
   let kicker = 'ACTIVE CONTRACT';
@@ -2556,7 +2784,7 @@ function updateHud(): void {
   let name = targetDef?.name ?? 'No target';
   let role = targetDef?.role ?? 'Awaiting assignment';
   let status = 'Get close and press <kbd>E</kbd> to eliminate.';
-  if (!you.lobbyAccess && c.state !== 'exfil' && c.state !== 'closed') {
+  if (!you.lobbyAccess && c.state !== 'exfil' && c.state !== 'closed' && c.state !== 'failed') {
     kicker = 'LOBBY CHECK-IN';
     if (you.hasId) {
       cardClass = 'id-ready';
@@ -2579,7 +2807,7 @@ function updateHud(): void {
     kicker = 'COLD-CASE CONTRACT';
     badge = 'CLUES';
     name = 'Unknown Target';
-    role = 'Identify from 3 clues';
+    role = `Identify from ${c.cluesTotal} clues`;
     status = `Find the <b>yellow clues</b> around the office, upper floors, and grounds (${c.cluesFound}/${c.cluesTotal}). Press <kbd>E</kbd> beside a marker to read it and narrow the target down.`;
   } else if (c.state === 'exfil') {
     cardClass = 'exfil';
@@ -2587,13 +2815,20 @@ function updateHud(): void {
     badge = 'EXIT';
     const extractWhere = currentArea === 'ground' ? 'the green extraction elevator in the lobby' : 'an elevator down to the Ground Floor lobby';
     status = `Take ${extractWhere} and press <kbd>E</kbd> to cash out.`;
+  } else if (c.state === 'failed') {
+    cardClass = 'failed';
+    kicker = 'MISSION FAILED · 911 CALLED';
+    badge = 'FAILED';
+    name = 'Contract blown';
+    role = `${mission.name} · ${mission.difficultyLabel}`;
+    status = 'Security called <b>911</b> on your last try. Open the <b>Mission Board</b> with <kbd>M</kbd> or tap <b>MISSIONS</b> and pick a new mission.';
   } else if (c.state === 'closed') {
     cardClass = 'closed';
-    kicker = 'OFF THE CLOCK';
+    kicker = 'MISSION COMPLETE';
     badge = 'DONE';
     name = 'Contract closed';
-    role = 'Next assignment waiting';
-    status = 'Hit <b>Sign Next Contract</b> to get back on the floor.';
+    role = `${mission.name} · ${mission.difficultyLabel}`;
+    status = 'Open the <b>Mission Board</b> to pick your next mission — or replay this one for a cleaner payout.';
   } else if (targetDef) {
     status =
       targetDef.area !== currentArea
@@ -2603,7 +2838,7 @@ function updateHud(): void {
     status = 'Your target is unavailable. Finish up and sign another contract.';
   }
   if (objectiveCard.dataset.cls !== cardClass) {
-    objectiveCard.classList.remove('checkin', 'id-ready', 'exfil', 'closed', 'mystery');
+    objectiveCard.classList.remove('checkin', 'id-ready', 'exfil', 'closed', 'mystery', 'failed');
     if (cardClass) objectiveCard.classList.add(cardClass);
     objectiveCard.dataset.cls = cardClass;
   }
@@ -2614,7 +2849,8 @@ function updateHud(): void {
   setText(objectiveMiniText, `${name} · ${kicker}`);
   setText(targetRoleEl, targetDef ? `${targetDef.role} · ${areaDef(targetDef.area).shortName}` : role);
   setHtml(objectiveStatus, status);
-  signNextBtn.classList.toggle('hidden', c.state !== 'closed');
+  signNextBtn.classList.toggle('hidden', c.state !== 'closed' && c.state !== 'failed');
+  setText(signNextBtn, c.state === 'failed' ? 'CHOOSE NEW MISSION' : 'MISSION BOARD');
 
   // ---- clue tracker (mystery contracts)
   const showClueTrack = c.mystery && c.state === 'active';
@@ -2638,7 +2874,8 @@ function updateHud(): void {
   let cashSub = 'Clock in. Cash out.';
   if (c.state === 'active') cashSub = c.ghost ? 'Ghost bonus intact: +$25,000' : 'Ghost bonus lost — stay unseen next time';
   else if (c.state === 'exfil') cashSub = c.ghost ? 'Ghost bonus intact. Get out clean.' : 'Ghost bonus lost. Just get out.';
-  else if (c.state === 'closed') cashSub = 'Contract closed. Next one is waiting.';
+  else if (c.state === 'closed') cashSub = 'Contract closed. Pick your next mission from the board.';
+  else if (c.state === 'failed') cashSub = 'Mission failed — no payout. Pick a new mission.';
   setText(cashSubEl, cashSub);
 
   // ---- phone chip
@@ -2660,8 +2897,8 @@ function updateHud(): void {
   } else if (stashed) {
     pStatus = 'Burner hidden on you. Use it in the cell to call for backup.';
     pBtn = 'HIDDEN ✓';
-  } else if (c.state === 'closed') {
-    pStatus = 'Sign a contract to get a fresh burner.';
+  } else if (c.state === 'closed' || c.state === 'failed') {
+    pStatus = 'Pick a new mission from the board to get a fresh burner.';
     pBtn = 'NO CONTRACT';
   }
   setText(phoneStatusEl, pStatus);
@@ -2684,7 +2921,12 @@ function updateHud(): void {
   } else if (jailed) {
     alertState = 'safe';
     aLabel = 'OFF THE FLOOR';
-    aSub = 'Down in Holding Cell B-2. Break out and get back to work.';
+    aSub = 'Down in Holding Cell B-2. The mission is blown — break out, then pick a new one.';
+    aPctNum = 0;
+  } else if (c.state === 'failed') {
+    alertState = 'safe';
+    aLabel = 'OFF THE CLOCK';
+    aSub = 'Mission failed when security called 911. Pick a new mission from the Mission Board.';
     aPctNum = 0;
   } else if (chased) {
     alertState = 'danger';
@@ -2723,7 +2965,7 @@ function updateHud(): void {
   setText(touchActionSub, hint ? hint.touchSub : jailed ? 'JAILED' : 'INTERACT');
 
   // ---- touch controls visibility (phone hiding now lives inside the lockup panel)
-  const showTouch = isTouch && joined && !jailed && !resultOpen && !dossierOpen && !view.menuMode;
+  const showTouch = isTouch && joined && !jailed && !resultOpen && !dossierOpen && !missionBoardOpen && !view.menuMode;
   if (!showTouch && joyPointer !== null) resetJoystick();
   touchControls.classList.toggle('hidden', !showTouch);
 
@@ -2813,6 +3055,10 @@ requestAnimationFrame(frame);
     jailed: p.jailed,
   })),
   contract: privateState?.contract ?? null,
+  mission: privateState?.mission ?? null,
+  missions: privateState?.missions ?? [],
+  result: privateState?.result ?? null,
+  missionBoardOpen,
   cash: privateState?.cash ?? 0,
   heat: privateState?.heat ?? 0,
   chased: privateState?.chased ?? false,

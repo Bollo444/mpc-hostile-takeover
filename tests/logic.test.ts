@@ -42,10 +42,11 @@ import {
   type AreaId,
 } from '../shared/map';
 import { AGENT_DEFS, GUARD_DEFS, NPC_DEFS, agentDefById, sanitizeAgentId } from '../shared/roster';
+import { DEFAULT_MISSION_ID, MISSIONS, missionById, nextMission } from '../shared/missions';
 import { sanitizeName, sanitizeRoom } from '../shared/protocol';
 
-test('all three areas have valid grids and every walkable tile is reachable from spawn', () => {
-  const counts: Record<AreaId, number> = { ground: 0, floor2: 0, floor3: 0 };
+test('all five areas have valid grids and every walkable tile is reachable from spawn', () => {
+  const counts: Record<AreaId, number> = { ground: 0, floor2: 0, floor3: 0, floor4: 0, floor5: 0 };
   for (const area of AREA_IDS) {
     const def = areaDef(area);
     assert.equal(def.rows.length, def.rowsCount, `${area} row count`);
@@ -80,7 +81,10 @@ test('all three areas have valid grids and every walkable tile is reachable from
     assert.equal(def.rowsCount >= 26, true);
   }
   assert.ok(counts.ground > 2000, `ground floor should be much larger than before (${counts.ground})`);
-  assert.ok(counts.floor2 > 600 && counts.floor3 > 600, `upper floors should be substantial (${counts.floor2}, ${counts.floor3})`);
+  assert.ok(
+    counts.floor2 > 600 && counts.floor3 > 600 && counts.floor4 > 600 && counts.floor5 > 600,
+    `upper floors should be substantial (${counts.floor2}, ${counts.floor3}, ${counts.floor4}, ${counts.floor5})`,
+  );
 
   const start = tileToWorld(SPAWN_TILES[0]![0], SPAWN_TILES[0]![1]);
   assert.ok(findPath(start.x, start.z, 13, 15, 'ground'));
@@ -98,11 +102,12 @@ test('extraction zone covers the lobby elevator tiles, rejects other rooms, and 
   assert.equal(inExtractionZone(breakRoom.x, breakRoom.z), false);
   const lobbyCorner = tileToWorld(25, 33);
   assert.equal(inExtractionZone(lobbyCorner.x, lobbyCorner.z), false);
-  assert.equal(inExtractionZone(EXTRACT_CENTER.x, EXTRACT_CENTER.z, 'floor2'), false);
-  assert.equal(inExtractionZone(EXTRACT_CENTER.x, EXTRACT_CENTER.z, 'floor3'), false);
+  for (const floor of ['floor2', 'floor3', 'floor4', 'floor5'] as const) {
+    assert.equal(inExtractionZone(EXTRACT_CENTER.x, EXTRACT_CENTER.z, floor), false);
+  }
 });
 
-test('elevator travel points connect all three floors and land on safe floor', () => {
+test('elevator travel points connect all five floors and land on safe floor', () => {
   for (const area of AREA_IDS) {
     const points = TRAVEL_POINTS.filter((tp) => tp.area === area);
     assert.ok(points.length >= 2, `${area} needs elevator doors`);
@@ -119,10 +124,14 @@ test('elevator travel points connect all three floors and land on safe floor', (
       assert.equal(travelPointNear(tp.area, tp.x, tp.z)?.id, tp.id);
     }
   }
-  assert.equal(travelPointNear('ground', 51, 63)?.destArea, 'floor2');
-  assert.equal(travelPointNear('ground', 51, 67)?.destArea, 'floor3');
+  assert.equal(travelPointNear('ground', 51, 61.15)?.destArea, 'floor2');
+  assert.equal(travelPointNear('ground', 51, 63.9)?.destArea, 'floor3');
+  assert.equal(travelPointNear('ground', 51, 66.65)?.destArea, 'floor4');
+  assert.equal(travelPointNear('ground', 51, 69.4)?.destArea, 'floor5');
   assert.equal(travelPointNear('floor2', 33, 45)?.destArea, 'ground');
   assert.equal(travelPointNear('floor3', 47, 45)?.destArea, 'floor2');
+  assert.equal(travelPointNear('floor4', 28.5, 45)?.destArea, 'floor5');
+  assert.equal(travelPointNear('floor5', 40, 45)?.destArea, 'floor3');
   assert.equal(travelPointNear('ground', 0, 0), null);
   // Ground elevator bank is inside the entry lobby, so unbadged agents cannot sneak upstairs.
   for (const tp of TRAVEL_POINTS.filter((t) => t.area === 'ground')) {
@@ -185,13 +194,13 @@ test('every NPC and guard patrol leg is walkable in its own area and pathfindabl
       assert.ok(path !== null, `${def.id} has no path from (${col},${row}) to (${nc},${nr}) in ${def.area}`);
     }
   }
-  assert.ok(NPC_DEFS.length >= 18, 'a bigger office needs more coworkers');
-  assert.ok(GUARD_DEFS.length >= 6, 'more floors and grounds need more security');
+  assert.ok(NPC_DEFS.length >= 22, 'a bigger office needs more coworkers');
+  assert.ok(GUARD_DEFS.length >= 8, 'more floors and grounds need more security');
   for (const area of AREA_IDS) {
     assert.ok(NPC_DEFS.some((n) => n.area === area), `NPCs on ${area}`);
     assert.ok(GUARD_DEFS.some((g) => g.area === area), `guards on ${area}`);
   }
-  assert.equal(npcAreas.size, 3);
+  assert.equal(npcAreas.size, 5);
 });
 
 test('traceLine: walls and outdoor trees block vision, low cover does not, crouch-cover logic gets the right flags', () => {
@@ -245,7 +254,40 @@ test('contract payouts hit the expected tiers', () => {
   const slow = calculatePayout({ ghost: false, elapsedSeconds: 400 });
   assert.deepEqual(slow, { base: BASE_CONTRACT, ghost: 0, speed: 0, total: BASE_CONTRACT });
 
+  const nightmare = calculatePayout({ ghost: true, elapsedSeconds: 0, scale: 2.75 });
+  assert.deepEqual(nightmare, { base: 165_000, ghost: 68_750, speed: 41_250, total: 275_000 });
+
   assert.equal(formatMoney(92_500), '$92,500');
+});
+
+test('missions form an escalating selectable ladder with fewer tries and bigger payouts', () => {
+  assert.equal(MISSIONS.length, 5);
+  assert.equal(DEFAULT_MISSION_ID, 'badge-run');
+  assert.equal(missionById('badge-run')?.order, 1);
+  assert.equal(missionById('nope'), undefined);
+  for (let i = 0; i < MISSIONS.length; i++) {
+    const mission = MISSIONS[i]!;
+    assert.equal(mission.order, i + 1);
+    assert.ok(mission.tries >= 1);
+    assert.ok(mission.payoutScale >= 1);
+    assert.ok(mission.guardSightScale > 0 && mission.guardChaseScale > 0);
+    if (i === 0) {
+      assert.equal(mission.mystery, false);
+      assert.equal(mission.targetArea, 'ground');
+    } else {
+      const prev = MISSIONS[i - 1]!;
+      assert.ok(mission.difficulty > prev.difficulty, 'difficulty rises each mission');
+      assert.ok(mission.tries <= prev.tries, 'tries never increase up the ladder');
+      assert.ok(mission.payoutScale > prev.payoutScale, 'payouts rise each mission');
+      assert.ok(mission.guardSightScale >= prev.guardSightScale, 'guards get sharper each mission');
+      assert.ok(mission.guardChaseScale >= prev.guardChaseScale, 'guards get faster each mission');
+      assert.equal(nextMission(prev.id)?.id, mission.id);
+    }
+    assert.ok(mission.order === 1 || mission.mystery, 'later missions are cold cases');
+    assert.equal(mission.clueCount, mission.mystery ? 2 + (mission.order >= 3 ? 1 : 0) : 0);
+  }
+  assert.equal(nextMission('skyfall'), undefined, 'the ladder ends at Skyfall');
+  assert.equal(MISSIONS[MISSIONS.length - 1]!.tries, 1, 'Skyfall allows one single try');
 });
 
 test('entry checkpoint: spawn tiles, kiosk and turnstile are reachable and the gate blocks unbadged agents', () => {
@@ -284,7 +326,7 @@ test('entry checkpoint: spawn tiles, kiosk and turnstile are reachable and the g
 
 test('every clue spot is on walkable floor across floors and grounds, and mystery contracts pick three deterministic clues', () => {
   assert.ok(CLUE_SPOTS.length >= 30);
-  const counts: Record<AreaId, number> = { ground: 0, floor2: 0, floor3: 0 };
+  const counts: Record<AreaId, number> = { ground: 0, floor2: 0, floor3: 0, floor4: 0, floor5: 0 };
   let outdoorSpots = 0;
   for (const spot of CLUE_SPOTS) {
     assert.ok(AREA_IDS.includes(spot.area), `${spot.id} has a valid area`);
@@ -313,8 +355,12 @@ test('every clue spot is on walkable floor across floors and grounds, and myster
   assert.equal(new Set(a.map((s) => s.id)).size, 3);
   const c = pickClueSpots('brenda', 3);
   assert.notDeepEqual(a.map((s) => s.id), c.map((s) => s.id));
+  const two = pickClueSpots('chad', 2, 2);
+  assert.equal(two.length, 2, 'mission clue counts are respected');
   assert.ok(zoneNameAtTile('ground', 13, 15).includes('Break'));
   assert.ok(zoneNameAtTile('floor2', 5, 4).includes('Legal'));
+  assert.ok(zoneNameAtTile('floor4', 5, 4).includes('Data Center'));
+  assert.ok(zoneNameAtTile('floor5', 34, 4).includes('Sky Vault'));
 });
 
 test('every playable agent and target has a backstory, and agents have unique ids', () => {
