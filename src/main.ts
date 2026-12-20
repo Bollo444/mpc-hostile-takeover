@@ -377,6 +377,45 @@ let toastTimer = 0;
 let hintDismissedSig = '';
 let lastHintSig = '';
 const dismissedCards = new Set<string>();
+const HUD_AUTO_MINIMIZE_MS = 8500;
+const HUD_AUTO_MINIMIZE_TOUCH_MS = 6500;
+type HudAutoPanelId = 'objective' | 'alert' | 'cash' | 'minimap' | 'inspect' | 'rim-alerts';
+const HUD_AUTO_CARDS: readonly HudAutoPanelId[] = ['objective', 'alert', 'cash', 'minimap', 'inspect', 'rim-alerts'];
+const HUD_AUTO_CARD_IDS: Record<HudAutoPanelId, string> = {
+  objective: 'objective-card',
+  alert: 'alert-card',
+  cash: 'cash-card',
+  minimap: 'minimap-panel',
+  inspect: 'rim-inspect-card',
+  'rim-alerts': 'rim-alerts-card',
+};
+const HUD_AUTO_MINIMIZED = new Set<HudAutoPanelId>();
+const HUD_AUTO_OPENED = new Set<HudAutoPanelId>();
+let hudLastActivityAt = typeof performance !== 'undefined' ? performance.now() : 0;
+
+function hudAutoPanelFromElement(el: Element | null): HudAutoPanelId | null {
+  if (!el) return null;
+  const toggle = el.closest<HTMLElement>('[data-panel-toggle]');
+  if (toggle) {
+    const id = toggle.dataset.panelToggle as HudAutoPanelId | undefined;
+    if (id && HUD_AUTO_CARDS.includes(id)) return id;
+  }
+  const close = el.closest<HTMLButtonElement>('[data-card-close]');
+  if (close) {
+    const raw = close.dataset.cardClose ?? '';
+    if (HUD_AUTO_CARDS.includes(raw as HudAutoPanelId)) return raw as HudAutoPanelId;
+  }
+  const card = el.closest<HTMLElement>('.hud-card');
+  const cardId = card?.id;
+  if (!cardId) return null;
+  return HUD_AUTO_CARDS.find((panel) => HUD_AUTO_CARD_IDS[panel] === cardId) ?? null;
+}
+
+function markHudActivity(panel: HudAutoPanelId | null = null): void {
+  hudLastActivityAt = performance.now();
+  if (panel && !HUD_AUTO_MINIMIZED.has(panel)) HUD_AUTO_OPENED.add(panel);
+}
+
 let selectedAgentId = 'mango';
 let lastBark: { text: string; guardId: string; until: number } | null = null;
 let lastEscapeAction: JailAction | null = null;
@@ -1000,9 +1039,13 @@ function applyWelcome(msg: Extract<ServerMessage, { type: 'welcome' }>): void {
   barkLabels.clear();
   selectedAgentId = msg.agentId;
   dismissedCards.clear();
+  HUD_AUTO_MINIMIZED.clear();
+  HUD_AUTO_OPENED.clear();
+  applyAllHudAutoUi();
   syncCardDismissals();
   hintDismissedSig = '';
   lastHintSig = '';
+  markHudActivity();
   selectedRimKey = `p:${msg.id}`;
   hoverRimKey = null;
   rim.recenter();
@@ -1403,6 +1446,9 @@ function leaveToMenu(reason: string): void {
   selectedRimKey = null;
   hoverRimKey = null;
   dismissedCards.clear();
+  HUD_AUTO_MINIMIZED.clear();
+  HUD_AUTO_OPENED.clear();
+  applyAllHudAutoUi();
   syncCardDismissals();
   hintDismissedSig = '';
   lastHintSig = '';
@@ -1487,18 +1533,28 @@ function setConnectingUi(value: boolean): void {
 
 function dismissToast(): void {
   window.clearTimeout(toastTimer);
+  toastEl.style.animation = '';
+  toastEl.classList.add('toast-minimized');
   toastEl.classList.add('hidden');
 }
 
-function showToast(text: string, icon = '📋', ms = 3800): void {
+function showToast(text: string, icon = '📋', _ms = 3800): void {
+  // Notifications stay available to re-read and minimize automatically after the HUD idle pause.
   window.clearTimeout(toastTimer);
   toastIcon.textContent = icon;
   toastText.textContent = text;
-  toastEl.classList.remove('hidden');
+  toastEl.classList.remove('hidden', 'toast-minimized');
   toastEl.style.animation = 'none';
   void toastEl.offsetWidth;
   toastEl.style.animation = '';
-  toastTimer = window.setTimeout(() => toastEl.classList.add('hidden'), ms);
+  markHudActivity();
+}
+
+function expireToast(): void {
+  if (toastEl.classList.contains('hidden') || toastEl.classList.contains('toast-minimized')) return;
+  toastEl.classList.add('toast-minimized');
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => toastEl.classList.add('hidden'), 340);
 }
 
 function pushFeed(icon: string, html: string, cls: string): void {
@@ -1508,12 +1564,7 @@ function pushFeed(icon: string, html: string, cls: string): void {
   item.querySelector<HTMLButtonElement>('.feed-close')?.addEventListener('click', () => item.remove());
   feedEl.appendChild(item);
   while (feedEl.children.length > 4) feedEl.firstElementChild?.remove();
-  window.setTimeout(() => {
-    item.style.transition = 'opacity .35s ease, transform .35s ease';
-    item.style.opacity = '0';
-    item.style.transform = 'translateX(-10px)';
-    window.setTimeout(() => item.remove(), 380);
-  }, 6500);
+  markHudActivity();
 }
 
 function updateMuteUi(): void {
@@ -1715,20 +1766,121 @@ function applyPanelUi(id: HudPanelId): void {
   btn.title = label;
 }
 
-function setPanelCollapsed(id: HudPanelId, collapsed: boolean): void {
+function setPanelCollapsed(id: HudPanelId, collapsed: boolean, remember = true): void {
   panelCollapsed[id] = collapsed;
-  writeStored(`mpc-hud-${id}`, collapsed ? '1' : '0');
+  if (remember) writeStored(`mpc-hud-${id}`, collapsed ? '1' : '0');
   applyPanelUi(id);
+  if (!collapsed) {
+    HUD_AUTO_MINIMIZED.delete(id);
+    HUD_AUTO_OPENED.add(id);
+    markHudActivity(id);
+  }
 }
 
 function applyHudMinimalUi(): void {
   appEl.classList.toggle('hud-minimal', hudMinimal);
   hudToggleBtn.setAttribute('aria-pressed', hudMinimal ? 'true' : 'false');
-  setText(hudToggleText, hudMinimal ? 'SHOW HUD' : 'HIDE HUD');
-  hudToggleIcon.textContent = hudMinimal ? '▴' : '▾';
-  const title = hudMinimal ? 'Show HUD panels (H)' : 'Collapse HUD panels (H)';
+  const autoMinimized = !hudMinimal && HUD_AUTO_MINIMIZED.size > 0;
+  setText(hudToggleText, hudMinimal ? 'SHOW HUD' : autoMinimized ? 'SHOW HUD' : 'HIDE HUD');
+  hudToggleIcon.textContent = hudMinimal || autoMinimized ? '▴' : '▾';
+  const title = hudMinimal
+    ? 'Show HUD panels (H)'
+    : autoMinimized
+      ? 'Reopen minimized HUD panels (H)'
+      : 'Collapse HUD panels (H)';
   hudToggleBtn.title = title;
   hudToggleBtn.setAttribute('aria-label', title);
+}
+
+function applyAllHudAutoUi(): void {
+  for (const panel of HUD_AUTO_CARDS) {
+    const card = $(HUD_AUTO_CARD_IDS[panel]);
+    const minimized = HUD_AUTO_MINIMIZED.has(panel);
+    const opened = HUD_AUTO_OPENED.has(panel);
+    card.classList.toggle('hud-auto-minimized', minimized);
+    card.classList.toggle('hud-auto-opened', opened);
+    if (minimized) card.dataset.autoMinimized = 'true';
+    else delete card.dataset.autoMinimized;
+    if (opened) card.dataset.autoOpened = 'true';
+    else delete card.dataset.autoOpened;
+  }
+  appEl.classList.toggle('hud-auto-minimized', HUD_AUTO_MINIMIZED.size > 0);
+}
+
+function minimizeHudPanels(): void {
+  for (const panel of HUD_AUTO_CARDS) {
+    if (dismissedCards.has(panel)) continue;
+    HUD_AUTO_MINIMIZED.add(panel);
+    HUD_AUTO_OPENED.delete(panel);
+  }
+  for (const id of HUD_PANELS) {
+    if (HUD_AUTO_MINIMIZED.has(id) || dismissedCards.has(id)) setPanelCollapsed(id, true, false);
+  }
+  expireToast();
+  for (const item of Array.from(feedEl.querySelectorAll<HTMLElement>('.feed-item'))) item.classList.add('feed-minimized');
+  interactHint.classList.add('hint-minimized');
+  appEl.classList.add('hud-auto-minimized');
+  applyAllHudAutoUi();
+  applyHudMinimalUi();
+}
+
+function autoMinimizeTick(now: number): void {
+  if (!joined || hudMinimal || settingsOpen || resultOpen || dossierOpen || missionBoardOpen || basementActive || view.menuMode) {
+    hudLastActivityAt = now;
+    return;
+  }
+  const idleLimit = isTouch ? HUD_AUTO_MINIMIZE_TOUCH_MS : HUD_AUTO_MINIMIZE_MS;
+  if (now - hudLastActivityAt < idleLimit) return;
+  const hasOpenPanels = HUD_AUTO_CARDS.some((panel) => !dismissedCards.has(panel) && !HUD_AUTO_MINIMIZED.has(panel));
+  const hasToast = !toastEl.classList.contains('hidden') && !toastEl.classList.contains('toast-minimized');
+  const hasFeed = Array.from(feedEl.querySelectorAll<HTMLElement>('.feed-item')).some((item) => !item.classList.contains('feed-minimized'));
+  const hasHint = !interactHint.classList.contains('hidden') && !interactHint.classList.contains('hint-minimized');
+  if (!hasOpenPanels && !hasToast && !hasFeed && !hasHint) return;
+  minimizeHudPanels();
+  hudLastActivityAt = now;
+}
+
+function reopenHudPanel(panel: HudAutoPanelId): void {
+  HUD_AUTO_MINIMIZED.delete(panel);
+  HUD_AUTO_OPENED.add(panel);
+  if (panel === 'objective' || panel === 'alert' || panel === 'cash' || panel === 'minimap') {
+    setPanelCollapsed(panel, false, false);
+  }
+  if (panel === 'inspect' || panel === 'rim-alerts') {
+    const card = $(HUD_AUTO_CARD_IDS[panel]);
+    card.classList.remove('hidden');
+  }
+  if (panel === 'rim-alerts') {
+    for (const item of Array.from(feedEl.querySelectorAll<HTMLElement>('.feed-item'))) item.classList.remove('feed-minimized');
+  }
+  interactHint.classList.remove('hint-minimized');
+  if (toastEl.classList.contains('toast-minimized')) {
+    window.clearTimeout(toastTimer);
+    toastEl.classList.remove('hidden', 'toast-minimized');
+  }
+  applyAllHudAutoUi();
+  applyHudMinimalUi();
+  markHudActivity(panel);
+}
+
+function reopenAllHudPanels(showToastNotice = false): void {
+  HUD_AUTO_MINIMIZED.clear();
+  for (const panel of HUD_AUTO_CARDS) {
+    if (!dismissedCards.has(panel)) HUD_AUTO_OPENED.add(panel);
+    if (panel === 'objective' || panel === 'alert' || panel === 'cash' || panel === 'minimap') {
+      setPanelCollapsed(panel, dismissedCards.has(panel), false);
+    }
+  }
+  for (const item of Array.from(feedEl.querySelectorAll<HTMLElement>('.feed-item'))) item.classList.remove('feed-minimized');
+  interactHint.classList.remove('hint-minimized');
+  if (toastEl.classList.contains('toast-minimized')) {
+    window.clearTimeout(toastTimer);
+    toastEl.classList.remove('hidden', 'toast-minimized');
+  }
+  applyAllHudAutoUi();
+  applyHudMinimalUi();
+  markHudActivity();
+  if (showToastNotice) showToast('HUD panels reopened — press H or tap ▾ to minimize them.', '🖥️', 1700);
 }
 
 function syncCardDismissals(): void {
@@ -1739,9 +1891,13 @@ function syncCardDismissals(): void {
   }
   appEl.classList.toggle('has-dismissed-cards', dismissedCards.size > 0);
   if (!hudMinimal) {
-    const any = dismissedCards.size > 0;
+    const any = dismissedCards.size > 0 || HUD_AUTO_MINIMIZED.size > 0;
     setText(hudToggleText, any ? 'SHOW HUD' : 'HIDE HUD');
-    const title = any ? 'Restore hidden HUD panels (H)' : 'Collapse HUD panels (H)';
+    const title = dismissedCards.size > 0
+      ? 'Restore hidden HUD panels (H)'
+      : HUD_AUTO_MINIMIZED.size > 0
+        ? 'Reopen minimized HUD panels (H)'
+        : 'Collapse HUD panels (H)';
     hudToggleBtn.title = title;
     hudToggleBtn.setAttribute('aria-label', title);
   }
@@ -1750,7 +1906,13 @@ function syncCardDismissals(): void {
 function dismissCard(key: string): void {
   if (!key) return;
   dismissedCards.add(key);
+  if (HUD_AUTO_CARDS.includes(key as HudAutoPanelId)) {
+    HUD_AUTO_MINIMIZED.delete(key as HudAutoPanelId);
+    applyAllHudAutoUi();
+    applyHudMinimalUi();
+  }
   syncCardDismissals();
+  if (dismissedCards.size > 0) markHudActivity();
 }
 
 function restoreDismissedCards(): boolean {
@@ -1763,6 +1925,24 @@ function restoreDismissedCards(): boolean {
 function setHudMinimal(value: boolean): void {
   hudMinimal = value;
   writeStored('mpc-hud-minimal', value ? '1' : '0');
+  if (!value) {
+    HUD_AUTO_MINIMIZED.clear();
+    for (const panel of HUD_AUTO_CARDS) {
+      if (!dismissedCards.has(panel)) HUD_AUTO_OPENED.add(panel);
+      const stored = readStored(`mpc-hud-${panel}`);
+      if (panel === 'objective' || panel === 'alert' || panel === 'cash' || panel === 'minimap') {
+        setPanelCollapsed(panel, isTouch ? false : stored === '1', false);
+      }
+    }
+    for (const item of Array.from(feedEl.querySelectorAll<HTMLElement>('.feed-item'))) item.classList.remove('feed-minimized');
+    interactHint.classList.remove('hint-minimized');
+    if (toastEl.classList.contains('toast-minimized')) {
+      window.clearTimeout(toastTimer);
+      toastEl.classList.remove('hidden', 'toast-minimized');
+    }
+    applyAllHudAutoUi();
+    markHudActivity();
+  }
   applyHudMinimalUi();
   syncCardDismissals();
 }
@@ -1771,18 +1951,29 @@ function toggleHudMinimal(): void {
   if (hudMinimal) {
     setHudMinimal(false);
     restoreDismissedCards();
-  } else if (dismissedCards.size > 0) {
+    audio.unlock();
+    audio.play('click');
+    showToast('HUD restored.', '🖥️', 1700);
+    return;
+  }
+  if (HUD_AUTO_MINIMIZED.size > 0) {
+    // A minimized strip advertises SHOW HUD: first press reopens the cards for reading.
+    reopenAllHudPanels(true);
+    audio.unlock();
+    audio.play('click');
+    return;
+  }
+  if (dismissedCards.size > 0) {
     restoreDismissedCards();
     audio.unlock();
     audio.play('click');
     showToast('HUD panels restored.', '🖥️', 1500);
     return;
-  } else {
-    setHudMinimal(true);
   }
+  setHudMinimal(true);
   audio.unlock();
   audio.play('click');
-  showToast(hudMinimal ? 'HUD hidden — press H or tap ▴ to bring it back.' : 'HUD restored.', hudMinimal ? '👁️' : '🖥️', 1700);
+  showToast('HUD hidden — press H or tap ▴ to bring it back.', '👁️', 1700);
 }
 
 function initHudPrefs(): void {
@@ -1793,6 +1984,7 @@ function initHudPrefs(): void {
     applyPanelUi(id);
   }
   hudMinimal = readStored('mpc-hud-minimal') === '1';
+  applyAllHudAutoUi();
   applyHudMinimalUi();
 }
 
@@ -2334,6 +2526,35 @@ hudToggleBtn.addEventListener('click', () => {
   toggleHudMinimal();
 });
 
+// Any deliberate pointer or key activity keeps the HUD open; idle time folds it into compact strips.
+document.addEventListener('pointerdown', (event) => {
+  const target = event.target as Element | null;
+  const panel = hudAutoPanelFromElement(target);
+  if (!panel) {
+    markHudActivity();
+    return;
+  }
+  if (target?.closest('.card-close')) {
+    if (HUD_AUTO_MINIMIZED.has(panel)) reopenHudPanel(panel);
+    return;
+  }
+  markHudActivity(panel);
+}, true);
+window.addEventListener('pointermove', (event) => {
+  if (event.pointerType === 'touch') return;
+  // Pointer movement over the scene should count as active play, but avoid making every animation tick noisy.
+  if (event.buttons) markHudActivity();
+}, { passive: true });
+window.addEventListener('keydown', (event) => {
+  if (event.code === 'Shift' || event.code === 'Control' || event.code === 'Alt' || event.code === 'Meta') return;
+  markHudActivity();
+}, { passive: true });
+window.addEventListener('wheel', () => markHudActivity(), { passive: true });
+window.addEventListener('focusin', (event) => {
+  const panel = hudAutoPanelFromElement(event.target as Element | null);
+  if (panel) markHudActivity(panel);
+}, true);
+
 // Settings + touch tutorial controls
 settingsBtn.addEventListener('click', openSettings);
 menuSettingsBtn.addEventListener('click', openSettings);
@@ -2400,7 +2621,18 @@ for (const btn of panelToggleBtns) {
     if (!id || !HUD_PANELS.includes(id)) return;
     audio.unlock();
     audio.play('click');
-    setPanelCollapsed(id, !panelCollapsed[id]);
+    if (HUD_AUTO_MINIMIZED.has(id)) {
+      reopenHudPanel(id);
+      return;
+    }
+    const next = !panelCollapsed[id];
+    setPanelCollapsed(id, next, true);
+    if (!next) {
+      markHudActivity(id);
+    } else {
+      // An explicit fold leaves the other panels alone; idle activity still resets the timer.
+      markHudActivity();
+    }
   });
 }
 
@@ -2504,6 +2736,7 @@ bindPress(touchActionBtn, () => {
 });
 
 window.addEventListener('pointerdown', () => audio.unlock(), { once: true });
+document.addEventListener('touchstart', () => markHudActivity(), { passive: true });
 
 // -------------------------------------------------------------- UI bootstrap
 
@@ -3805,15 +4038,36 @@ rimCmdSettings.addEventListener('click', () => {
   audio.play('click');
   openSettings();
 });
+const rimAlertsCardEl = $('rim-alerts-card');
+for (const [card, panel] of [[rimInspectCard, 'inspect'], [rimAlertsCardEl, 'rim-alerts']] as const) {
+  const onCardActivate = (event: Event): void => {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('button')) return;
+    if (HUD_AUTO_MINIMIZED.has(panel)) reopenHudPanel(panel);
+    else markHudActivity(panel);
+  };
+  card.addEventListener('click', onCardActivate);
+  card.querySelector('.rim-inspect-head')?.addEventListener('click', onCardActivate);
+  rimAlertsCardEl.querySelector('.rim-card-head')?.addEventListener('click', onCardActivate);
+}
 toastCloseBtn.addEventListener('click', (event) => {
   event.preventDefault();
   event.stopPropagation();
   dismissToast();
 });
+toastEl.addEventListener('click', (event) => {
+  if ((event.target as HTMLElement | null)?.closest('.toast-close')) return;
+  if (toastEl.classList.contains('toast-minimized')) {
+    window.clearTimeout(toastTimer);
+    toastEl.classList.remove('hidden', 'toast-minimized');
+    markHudActivity();
+  }
+});
 interactCloseBtn.addEventListener('click', (event) => {
   event.preventDefault();
   event.stopPropagation();
   hintDismissedSig = lastHintSig;
+  interactHint.classList.remove('hint-minimized');
   interactHint.classList.add('hidden');
 });
 document.getElementById('hud')?.addEventListener('click', (event) => {
@@ -3822,12 +4076,14 @@ document.getElementById('hud')?.addEventListener('click', (event) => {
   if (!closeBtn) return;
   event.preventDefault();
   event.stopPropagation();
-  dismissCard(closeBtn.dataset.cardClose ?? '');
+  const key = closeBtn.dataset.cardClose ?? '';
+  if (HUD_AUTO_CARDS.includes(key as HudAutoPanelId)) dismissCard(key);
   audio.unlock();
   audio.play('click');
 });
 
 function updateHud(): void {
+  autoMinimizeTick(performance.now());
   if (!joined || !privateState || !lastState) return;
   const me = myId ? playerViews.get(myId) ?? null : null;
   const you = privateState;
@@ -4263,6 +4519,9 @@ requestAnimationFrame(frame);
   touchTutorialOpen: !touchTutorial.classList.contains('hidden'),
   hudMinimal,
   hudPanels: { ...panelCollapsed },
+  hudAutoMinimized: [...HUD_AUTO_MINIMIZED],
+  hudAutoOpened: [...HUD_AUTO_OPENED],
+  hudToastMinimized: toastEl.classList.contains('toast-minimized') || toastEl.classList.contains('hidden'),
   camera: {
     x: +view.camera.position.x.toFixed(2),
     y: +view.camera.position.y.toFixed(2),

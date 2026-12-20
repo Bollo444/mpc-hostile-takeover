@@ -5979,3 +5979,291 @@ body.touch #app.rim-2d .rim-colonist-bar {
     opacity: 0.86;
   }
 }
+
+/* ======================================================================
+   Auto-minimized HUD: idle panels fold into slim strips, stay re-readable,
+   and fold again after the next idle period.
+   ====================================================================== */
+
+#app.rim-2d #left-stack .hud-card,
+#app.rim-2d #right-stack .hud-card,
+#app.rim-2d .hud-card {
+  transition: opacity 0.22s ease, transform 0.22s ease, background 0.22s ease, box-shadow 0.22s ease, padding 0.2s ease;
+}
+
+/* Objective, security, cash cards already have compact collapsed summaries. */
+#app.rim-2d #left-stack .hud-card.hud-auto-minimized,
+#app.rim-2d #right-stack .hud-card.hud-auto-minimized,
+#app.rim-2d .hud-card.hud-auto-minimized {
+  background: rgba(43, 37, 31, 0.62) !important;
+  box-shadow: 0 1px 0 rgba(8, 6, 4, 0.55), 0 3px 8px rgba(0, 0, 0, 0.18) !important;
+}
+#app.rim-2d #left-stack .hud-card.hud-auto-minimized:not(.hud-auto-opened),
+#app.rim-2d #right-stack .hud-card.hud-auto-minimized:not(.hud-auto-opened) {
+  width: auto;
+  max-width: 100%;
+  padding-right: 36px;
+}
+#app.rim-2d #objective-card.hud-auto-minimized:not(.collapsed) > .panel-body,
+#app.rim-2d #alert-card.hud-auto-minimized:not(.collapsed) > .panel-body,
+#app.rim-2d #cash-card.hud-auto-minimized:not(.collapsed) > .panel-body {
+  display: none;
+}
+#app.rim-2d #objective-card.hud-auto-minimized > .panel-summary,
+#app.rim-2d #alert-card.hud-auto-minimized > .panel-summary,
+#app.rim-2d #cash-card.hud-auto-minimized > .panel-summary {
+  display: flex;
+  max-width: 180px;
+}
+#app.rim-2d #objective-card.hud-auto-minimized .objective-head-tools {
+  display: none;
+}
+#app.rim-2d #objective-card.hud-auto-minimized > .panel-toggle,
+#app.rim-2d #alert-card.hud-auto-minimized > .panel-toggle,
+#app.rim-2d #cash-card.hud-auto-minimized > .panel-toggle {
+  top: 50%;
+  right: 7px;
+  transform: translateY(-50%);
+}
+#app.rim-2d #objective-card.hud-auto-minimized > .panel-toggle:active,
+#app.rim-2d #alert-card.hud-auto-minimized > .panel-toggle:active,
+#app.rim-2d #cash-card.hud-auto-minimized > .panel-toggle:active {
+  transform: translateY(-50%);
+}
+#app.rim-2d #objective-card.hud-auto-minimized > .card-close,
+#app.rim-2d #alert-card.hud-auto-minimized > .card-close {
+  display: none;
+}
+#app.rim-2d #cash-card.hud-auto-minimized {
+  padding: 6px 10px 6px 9px;
+}
+
+/* Inspect pane: collapsed strip with portrait, name and expand affordance. */
+#app.rim-2d #rim-inspect-card.hud-auto-minimized:not(.hud-auto-opened) .rim-inspect-detail,
+#app.rim-2d #rim-inspect-card.hud-auto-minimized:not(.hud-auto-opened) .rim-bars,
+#app.rim-2d #rim-inspect-card.hud-auto-minimized:not(.hud-auto-opened) #rim-inspect-role,
+#app.rim-2d #rim-inspect-card.hud-auto-minimized:not(.hud-auto-opened) .rim-status-pill,
+#app.rim-2d #rim-inspect-card.hud-auto-minimized:not(.hud-auto-opened) .tiny-label {
+  display: none;
+}
+#app.rim-2d #rim-inspect-card.hud-auto-minimized:not(.hud-auto-opened) {
+  padding: 5px 40px 5px 6px;
+  width: auto;
+  min-width: 116px;
+  max-width: 100%;
+}
+#app.rim-2d #rim-inspect-card.hud-auto-minimized:not(.hud-auto-opened) .rim-inspect-head {
+  gap: 6px;
+  padding-right: 0;
+}
+#app.rim-2d #rim-inspect-card.hud-auto-minimized:not(.hud-auto-opened) .rim-portrait {
+  width: 30px;
+  height: 30px;
+  border-width: 1px;
+}
+#app.rim-2d #rim-inspect-card.hud-auto-minimized:not(.hud-auto-opened) .card-close {
+  display: none;
+}
+#app.rim-2d #rim-inspect-card.hud-auto-minimized:not(.hud-auto-opened) .rim-inspect-head,
+#app.rim-2d #rim-inspect-card.hud-auto-minimized:not(.hud-auto-opened) .rim-inspect-id {
+  pointer-events: auto;
+  cursor: pointer;
+}
+#app.rim-2d #rim-inspect-card.hud-auto-minimized:not(.hud-auto-opened)::after {
+  content: '▸';
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  color: #cdbfa4;
+  font-size: 11px;
+  font-weight: 900;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+#app.rim-2d #rim-inspect-card {
+  cursor: pointer;
+}
+#app.rim-2d #rim-inspect-card:not(.hud-auto-minimized) {
+  cursor: default;
+}
+#app.rim-2d #rim-inspect-card.hud-auto-opened {
+  background: rgba(43, 37, 31, 0.86) !important;
+}
+
+/* Alerts strip: one-line summary, full list expands when reopened. */
+#app.rim-2d #rim-alerts-card.hud-auto-minimized:not(.hud-auto-opened) {
+  width: auto;
+  min-width: 92px;
+  padding: 5px 9px;
+  max-width: 100%;
+}
+#app.rim-2d #rim-alerts-card.hud-auto-minimized:not(.hud-auto-opened) .card-close,
+#app.rim-2d #rim-alerts-card.hud-auto-minimized:not(.hud-auto-opened) .rim-alert-list {
+  display: none;
+}
+#app.rim-2d #rim-alerts-card.hud-auto-minimized:not(.hud-auto-opened) .rim-card-head {
+  margin-bottom: 0;
+  padding-right: 16px;
+  pointer-events: auto;
+  cursor: pointer;
+}
+#app.rim-2d #rim-alerts-card.hud-auto-minimized:not(.hud-auto-opened)::after {
+  content: '▸';
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  color: #cdbfa4;
+  font-size: 10px;
+  font-weight: 900;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+#app.rim-2d #rim-alerts-card {
+  cursor: pointer;
+}
+#app.rim-2d #rim-alerts-card:not(.hud-auto-minimized) {
+  cursor: default;
+}
+#app.rim-2d #rim-alerts-card.hud-auto-opened {
+  background: rgba(43, 37, 31, 0.86) !important;
+}
+
+/* Minimized minimap: small header strip, canvas hidden. */
+#app.rim-2d #minimap-panel.hud-auto-minimized:not(.hud-auto-opened) {
+  width: auto;
+  min-width: 112px;
+  padding: 6px 8px;
+}
+#app.rim-2d #minimap-panel.hud-auto-minimized:not(.hud-auto-opened) #minimap-body,
+#app.rim-2d #minimap-panel.hud-auto-minimized:not(.hud-auto-opened) .map-legend {
+  display: none;
+}
+#app.rim-2d #minimap-panel.hud-auto-minimized:not(.hud-auto-opened) .minimap-head {
+  margin-bottom: 0;
+  gap: 8px;
+}
+#app.rim-2d #minimap-panel.hud-auto-minimized:not(.hud-auto-opened) .panel-toggle.inline {
+  margin-left: 0;
+}
+
+/* Notification surfaces stay semi-transparent and compact when idle. */
+#app.rim-2d .toast.toast-minimized {
+  gap: 6px;
+  max-width: min(360px, 76vw);
+  padding: 5px 7px 5px 9px;
+  border-color: #6a5a44;
+  background: rgba(43, 37, 30, 0.68);
+  color: #d7c8ab;
+  font-size: 10.5px;
+  box-shadow: 0 1px 0 rgba(8, 6, 4, 0.45), 0 3px 10px rgba(0, 0, 0, 0.2);
+  opacity: 0.86;
+  cursor: pointer;
+  pointer-events: auto;
+}
+#app.rim-2d .toast.toast-minimized #toast-icon {
+  font-size: 12px;
+}
+#app.rim-2d .toast.toast-minimized .toast-close {
+  display: none;
+}
+#app.rim-2d #interact-hint.hint-minimized {
+  gap: 6px;
+  max-width: min(360px, 76vw);
+  padding: 4px 7px 4px 7px;
+  border-color: #6a5a44;
+  background: rgba(43, 37, 30, 0.68);
+  color: #d7c8ab;
+  font-size: 10.5px;
+  box-shadow: 0 1px 0 rgba(8, 6, 4, 0.45), 0 3px 10px rgba(0, 0, 0, 0.2);
+  opacity: 0.88;
+}
+#app.rim-2d #interact-hint.hint-minimized kbd {
+  min-width: 20px;
+  height: 20px;
+  font-size: 11px;
+}
+#app.rim-2d #interact-hint.hint-minimized .hint-close {
+  display: none;
+}
+#app.rim-2d .feed-item.feed-minimized {
+  padding: 4px 26px 4px 7px;
+  background: rgba(42, 36, 30, 0.62);
+  color: #cabd9f;
+  font-size: 10.5px;
+  opacity: 0.86;
+}
+#app.rim-2d .feed-item.feed-minimized .feed-ico {
+  font-size: 12px;
+}
+#app.rim-2d .feed-item.feed-minimized .feed-close {
+  width: 16px;
+  height: 16px;
+  font-size: 10px;
+}
+
+/* On touch, auto-minimized strips stack tighter and leave the center clear. */
+@media (max-width: 760px) {
+  #app.rim-2d #left-stack .hud-card.hud-auto-minimized:not(.hud-auto-opened),
+  #app.rim-2d #right-stack .hud-card.hud-auto-minimized:not(.hud-auto-opened) {
+    padding: 4px 30px 4px 6px;
+  }
+  #app.rim-2d #rim-inspect-card.hud-auto-minimized:not(.hud-auto-opened) {
+    min-width: 96px;
+    padding: 4px 32px 4px 5px;
+  }
+  #app.rim-2d #rim-inspect-card.hud-auto-minimized:not(.hud-auto-opened) .rim-portrait {
+    width: 26px;
+    height: 26px;
+  }
+  #app.rim-2d #rim-inspect-name {
+    max-width: 78px;
+    font-size: 10.5px;
+  }
+  #app.rim-2d #cash-card.hud-auto-minimized {
+    padding: 4px 8px 4px 6px;
+  }
+  #app.rim-2d #rim-alerts-card.hud-auto-minimized:not(.hud-auto-opened),
+  #app.rim-2d #minimap-panel.hud-auto-minimized:not(.hud-auto-opened) {
+    min-width: 82px;
+    padding: 4px 7px;
+  }
+  #app.rim-2d .toast.toast-minimized {
+    max-width: 74vw;
+    padding: 4px 6px 4px 7px;
+    font-size: 9.5px;
+  }
+  #app.rim-2d #interact-hint.hint-minimized {
+    max-width: 74vw;
+    padding: 4px 6px;
+    font-size: 9.5px;
+  }
+  #app.rim-2d .feed-item.feed-minimized {
+    padding: 3px 22px 3px 6px;
+    font-size: 9.5px;
+  }
+}
+
+/* Once an auto-minimized inspect card is reopened, reveal the full stats on phones too. */
+#app.rim-2d #rim-inspect-card.hud-auto-opened:not(.hidden) .rim-inspect-detail {
+  display: block;
+  max-height: 96px;
+}
+#app.rim-2d #rim-inspect-card.hud-auto-opened:not(.hidden) .rim-bars {
+  display: flex;
+}
+#app.rim-2d #rim-inspect-card.hud-auto-opened:not(.hidden) #rim-inspect-role,
+#app.rim-2d #rim-inspect-card.hud-auto-opened:not(.hidden) .rim-status-pill,
+#app.rim-2d #rim-inspect-card.hud-auto-opened:not(.hidden) .tiny-label {
+  display: inline-flex;
+}
+
+#app.rim-2d #rim-inspect-card.hud-auto-minimized #rim-inspect-card.hud-auto-minimized .rim-inspect-head,
+#app.rim-2d #rim-inspect-card.hud-auto-minimized .rim-inspect-head,
+#app.rim-2d #rim-inspect-card.hud-auto-minimized .rim-inspect-head .rim-inspect-id,
+#app.rim-2d #rim-inspect-card.hud-auto-minimized .rim-inspect-head .rim-portrait {
+  pointer-events: auto;
+  cursor: pointer;
+}
+#app.rim-2d #rim-inspect-card.hud-auto-minimized:not(.hud-auto-opened) .card-close {
+  display: none !important;
+}

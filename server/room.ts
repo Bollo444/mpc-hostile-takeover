@@ -504,6 +504,8 @@ export class Room {
       }
     }
     this.emit({ type: 'event', kind: 'leave', playerId: id, name: player.name, t: this.time });
+    // Let remaining clients drop the departed avatar immediately instead of waiting for a slow frame.
+    this.broadcastState();
   }
 
   // ------------------------------------------------------------------ messages
