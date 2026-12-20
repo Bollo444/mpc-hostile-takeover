@@ -266,7 +266,9 @@ export class RimWorld2DRenderer {
   resize(): void {
     this.vw = Math.max(1, window.innerWidth);
     this.vh = Math.max(1, window.innerHeight);
-    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    // Retro colony-sim art reads fine at CSS resolution; capping DPR keeps 2D canvas work
+    // small on high-density phones so input/prediction frames stay responsive.
+    this.dpr = 1;
     this.canvas.width = Math.max(1, Math.round(this.vw * this.dpr));
     this.canvas.height = Math.max(1, Math.round(this.vh * this.dpr));
   }
@@ -385,27 +387,12 @@ export class RimWorld2DRenderer {
     }
     this.drawEffects();
     ctx.restore();
+  }
 
-    // Screen-space warm vignette / paper grain grade.
-    const grad = ctx.createRadialGradient(
-      this.vw / 2,
-      this.vh * 0.46,
-      Math.min(this.vw, this.vh) * 0.22,
-      this.vw / 2,
-      this.vh / 2,
-      Math.max(this.vw, this.vh) * 0.72,
-    );
-    grad.addColorStop(0, 'rgba(0,0,0,0)');
-    grad.addColorStop(0.72, state.menu ? 'rgba(14,10,7,0.22)' : 'rgba(14,10,7,0.12)');
-    grad.addColorStop(1, state.menu ? 'rgba(8,6,4,0.62)' : 'rgba(8,6,4,0.46)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, this.vw, this.vh);
-
-    // subtle warm sunlight wash in the office / menu
-    if (!state.basement) {
-      ctx.fillStyle = state.menu ? 'rgba(222, 186, 120, 0.05)' : 'rgba(226, 194, 136, 0.025)';
-      ctx.fillRect(0, 0, this.vw, this.vh);
-    }
+  private inView(x: number, z: number, margin = 0): boolean {
+    const halfW = this.vw / (2 * this.scale) + margin;
+    const halfH = this.vh / (2 * this.scale) + margin;
+    return x > this.centerX - halfW && x < this.centerX + halfW && z > this.centerZ - halfH && z < this.centerZ + halfH;
   }
 
   private updateCamera(dt: number, state: RimSceneState): void {
@@ -587,7 +574,7 @@ export class RimWorld2DRenderer {
       const bottom = Math.min(def.rowsCount * TILE + margin, this.centerZ + halfH);
       if (right > left && bottom > top) {
         const cs = this.cacheScale;
-        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingEnabled = false;
         ctx.drawImage(
           this.cacheCanvas,
           (left + margin) * cs,
@@ -1141,12 +1128,14 @@ export class RimWorld2DRenderer {
       if (clue.collected) continue;
       this.statsValue.shapes += 1;
       const pulse = 0.5 + Math.sin(this.clock * 3.4 + clue.x) * 0.16;
-      const g = ctx.createRadialGradient(clue.x, clue.z, 0.1, clue.x, clue.z, 1.7);
-      g.addColorStop(0, `rgba(226, 197, 116, ${0.28 + pulse * 0.22})`);
-      g.addColorStop(1, 'rgba(226, 197, 116, 0)');
-      ctx.fillStyle = g;
+      if (!this.inView(clue.x, clue.z, 3)) continue;
+      ctx.fillStyle = `rgba(226, 197, 116, ${0.08 + pulse * 0.08})`;
       ctx.beginPath();
       ctx.arc(clue.x, clue.z, 1.7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(226, 197, 116, ${0.12 + pulse * 0.1})`;
+      ctx.beginPath();
+      ctx.arc(clue.x, clue.z, 1.05, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = `rgba(238, 211, 137, ${0.55 + pulse * 0.35})`;
       ctx.lineWidth = 0.085;
@@ -1186,16 +1175,20 @@ export class RimWorld2DRenderer {
       const range = chase ? 10.5 : suspicious ? 8.5 : 7.2;
       const half = chase ? 0.66 : 0.56;
       const dir = actor.yaw;
-      const alpha = chase ? 0.25 : suspicious ? 0.19 : 0.1;
+      if (!this.inView(actor.x, actor.z, range + 1)) continue;
+      const alpha = chase ? 0.24 : suspicious ? 0.18 : 0.1;
       const color = chase ? '#c85946' : suspicious ? '#d6a64a' : '#ddd0a6';
-      const g = ctx.createRadialGradient(actor.x, actor.z, 0.2, actor.x, actor.z, range);
-      g.addColorStop(0, rgba(color, alpha * 1.2));
-      g.addColorStop(0.65, rgba(color, alpha * 0.6));
-      g.addColorStop(1, rgba(color, 0));
-      ctx.fillStyle = g;
+      ctx.fillStyle = rgba(color, alpha);
       ctx.beginPath();
       ctx.moveTo(actor.x, actor.z);
       ctx.arc(actor.x, actor.z, range, Math.PI / 2 - dir - half, Math.PI / 2 - dir + half);
+      ctx.closePath();
+      ctx.fill();
+      // slightly brighter core near the guard
+      ctx.fillStyle = rgba(color, alpha * 0.55);
+      ctx.beginPath();
+      ctx.moveTo(actor.x, actor.z);
+      ctx.arc(actor.x, actor.z, range * 0.48, Math.PI / 2 - dir - half * 0.85, Math.PI / 2 - dir + half * 0.85);
       ctx.closePath();
       ctx.fill();
       // crisp cone edges
@@ -1211,6 +1204,7 @@ export class RimWorld2DRenderer {
     const self = state.actors.find((a) => a.isSelf) ?? null;
     for (const actor of sorted) {
       if (actor.area !== state.area) continue;
+      if (!this.inView(actor.x, actor.z, 2.5)) continue;
       this.statsValue.actors += 1;
       this.statsValue.shapes += 1;
       this.statsValue.drawCalls += 1;

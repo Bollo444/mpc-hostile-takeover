@@ -17,6 +17,7 @@
     <div id="app">
       <canvas id="game-canvas" aria-label="MPC Hostile Takeover classic 3D game view"></canvas>
       <canvas id="rim-canvas" aria-label="MPC Hostile Takeover top-down colony-style game view"></canvas>
+      <div id="rim-vignette" aria-hidden="true"></div>
       <div id="rim-tooltip" class="hidden" aria-hidden="true"></div>
       <div id="danger-vignette" aria-hidden="true"></div>
       <div id="labels" aria-hidden="true"></div>
@@ -26,6 +27,7 @@
       <div id="hud" class="hidden">
         <div id="left-stack" class="hud-col">
           <section id="objective-card" class="hud-card">
+            <button class="card-close" type="button" data-card-close="objective" aria-label="Hide objective panel" title="Hide objective panel">×</button>
             <button class="panel-toggle" type="button" data-panel-toggle="objective" aria-expanded="true" aria-controls="objective-body" aria-label="Collapse objective panel" title="Collapse objective panel">▾</button>
             <div class="panel-summary">
               <span id="objective-mini-badge" class="summary-pill">TARGET</span>
@@ -60,6 +62,7 @@
           </section>
 
           <section id="alert-card" class="hud-card">
+            <button class="card-close" type="button" data-card-close="alert" aria-label="Hide security panel" title="Hide security panel">×</button>
             <button class="panel-toggle" type="button" data-panel-toggle="alert" aria-expanded="true" aria-controls="alert-body" aria-label="Collapse security panel" title="Collapse security panel">▾</button>
             <div class="panel-summary">
               <span class="summary-pill alert-mini-pill" aria-hidden="true">◉</span>
@@ -76,6 +79,7 @@
             </div>
           </section>
           <section id="rim-inspect-card" class="hud-card rim-only">
+            <button class="card-close" type="button" data-card-close="inspect" aria-label="Hide inspect panel" title="Hide inspect panel">×</button>
             <div class="rim-inspect-head">
               <canvas id="rim-portrait" class="rim-portrait" width="96" height="96" aria-hidden="true"></canvas>
               <div class="rim-inspect-id">
@@ -128,6 +132,7 @@
 
         <div id="right-stack" class="hud-col">
           <section id="rim-alerts-card" class="hud-card rim-only">
+            <button class="card-close" type="button" data-card-close="rim-alerts" aria-label="Hide alerts panel" title="Hide alerts panel">×</button>
             <div class="panel-summary rim-card-head">
               <span class="summary-pill alert-mini-pill" aria-hidden="true">!</span>
               <span class="summary-text">ALERTS</span>
@@ -168,7 +173,7 @@
           <button id="rim-cmd-settings" class="rim-cmd" type="button" title="Settings"><span class="rim-cmd-ico">⚙</span><span>Settings</span></button>
         </div>
 
-        <div id="interact-hint" class="hidden"><kbd id="interact-key">E</kbd><span id="interact-text">Interact</span></div>
+        <div id="interact-hint" class="hidden"><kbd id="interact-key">E</kbd><span id="interact-text">Interact</span><button id="interact-close" class="hint-close" type="button" aria-label="Dismiss prompt" title="Dismiss prompt">×</button></div>
 
         <div id="controls-bar">
           <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</span>
@@ -487,7 +492,7 @@
         <div class="menu-side-note">ALL EMPLOYEES MUST WASH HANDS<br />AND SIGN A NON-DISCLOSURE AGREEMENT</div>
       </div>
 
-      <div id="toast" class="toast hidden" role="status" aria-live="polite"><span id="toast-icon">💼</span><span id="toast-text"></span></div>
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"><span id="toast-icon">💼</span><span id="toast-text"></span><button id="toast-close" class="toast-close" type="button" aria-label="Dismiss notification" title="Dismiss notification">×</button></div>
       <button id="mute-btn" class="mute-fab hidden" type="button" title="Toggle sound" aria-label="Toggle sound">♪</button>
     </div>
     <script type="module" src="/src/main.ts"></script>

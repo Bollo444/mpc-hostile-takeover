@@ -129,6 +129,7 @@ const alertFill = $('alert-fill');
 const alertSub = $('alert-sub');
 const minimapCanvas = $<HTMLCanvasElement>('minimap');
 const interactHint = $('interact-hint');
+const interactCloseBtn = $<HTMLButtonElement>('interact-close');
 const interactText = $('interact-text');
 const feedEl = $('feed');
 
@@ -227,6 +228,7 @@ const walkBtn = $<HTMLButtonElement>('walk-btn');
 const toastEl = $('toast');
 const toastIcon = $('toast-icon');
 const toastText = $('toast-text');
+const toastCloseBtn = $<HTMLButtonElement>('toast-close');
 const muteFab = $<HTMLButtonElement>('mute-btn');
 const panelToggleBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-panel-toggle]'));
 const rimClock = $('rim-clock');
@@ -372,6 +374,9 @@ let playerSeed = 0;
 let inputAcc = 0;
 let menuHideTimer = 0;
 let toastTimer = 0;
+let hintDismissedSig = '';
+let lastHintSig = '';
+const dismissedCards = new Set<string>();
 let selectedAgentId = 'mango';
 let lastBark: { text: string; guardId: string; until: number } | null = null;
 let lastEscapeAction: JailAction | null = null;
@@ -556,12 +561,14 @@ joystickZone.addEventListener('pointerdown', (e) => {
   joyCenter = { x: zr.left + bx, y: zr.top + by };
   joystickBase.classList.add('active');
   updateJoystickFromPointer(e);
+  sendLiveInput();
 });
 
 joystickZone.addEventListener('pointermove', (e) => {
   if (e.pointerId !== joyPointer) return;
   e.preventDefault();
   updateJoystickFromPointer(e);
+  sendLiveInput();
 });
 
 const endJoystick = (e: PointerEvent): void => {
@@ -992,6 +999,10 @@ function applyWelcome(msg: Extract<ServerMessage, { type: 'welcome' }>): void {
   lastEscapeAction = null;
   barkLabels.clear();
   selectedAgentId = msg.agentId;
+  dismissedCards.clear();
+  syncCardDismissals();
+  hintDismissedSig = '';
+  lastHintSig = '';
   selectedRimKey = `p:${msg.id}`;
   hoverRimKey = null;
   rim.recenter();
@@ -1391,6 +1402,10 @@ function leaveToMenu(reason: string): void {
   myId = null;
   selectedRimKey = null;
   hoverRimKey = null;
+  dismissedCards.clear();
+  syncCardDismissals();
+  hintDismissedSig = '';
+  lastHintSig = '';
   rimTooltip.classList.add('hidden');
   rim.recenter();
   resultOpen = false;
@@ -1470,6 +1485,11 @@ function setConnectingUi(value: boolean): void {
   clockInLabel.textContent = value ? 'CLOCKING IN…' : 'CLOCK IN';
 }
 
+function dismissToast(): void {
+  window.clearTimeout(toastTimer);
+  toastEl.classList.add('hidden');
+}
+
 function showToast(text: string, icon = '📋', ms = 3800): void {
   window.clearTimeout(toastTimer);
   toastIcon.textContent = icon;
@@ -1484,7 +1504,8 @@ function showToast(text: string, icon = '📋', ms = 3800): void {
 function pushFeed(icon: string, html: string, cls: string): void {
   const item = document.createElement('div');
   item.className = `feed-item ${cls}`.trim();
-  item.innerHTML = `<span class="feed-ico">${icon}</span><span>${html}</span>`;
+  item.innerHTML = `<span class="feed-ico">${icon}</span><span>${html}</span><button class="feed-close" type="button" aria-label="Dismiss update" title="Dismiss update">×</button>`;
+  item.querySelector<HTMLButtonElement>('.feed-close')?.addEventListener('click', () => item.remove());
   feedEl.appendChild(item);
   while (feedEl.children.length > 4) feedEl.firstElementChild?.remove();
   window.setTimeout(() => {
@@ -1710,14 +1731,55 @@ function applyHudMinimalUi(): void {
   hudToggleBtn.setAttribute('aria-label', title);
 }
 
+function syncCardDismissals(): void {
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-card-close]')) {
+    const card = btn.closest<HTMLElement>('.hud-card');
+    const key = btn.dataset.cardClose;
+    if (card && key) card.classList.toggle('card-dismissed', dismissedCards.has(key));
+  }
+  appEl.classList.toggle('has-dismissed-cards', dismissedCards.size > 0);
+  if (!hudMinimal) {
+    const any = dismissedCards.size > 0;
+    setText(hudToggleText, any ? 'SHOW HUD' : 'HIDE HUD');
+    const title = any ? 'Restore hidden HUD panels (H)' : 'Collapse HUD panels (H)';
+    hudToggleBtn.title = title;
+    hudToggleBtn.setAttribute('aria-label', title);
+  }
+}
+
+function dismissCard(key: string): void {
+  if (!key) return;
+  dismissedCards.add(key);
+  syncCardDismissals();
+}
+
+function restoreDismissedCards(): boolean {
+  if (dismissedCards.size === 0) return false;
+  dismissedCards.clear();
+  syncCardDismissals();
+  return true;
+}
+
 function setHudMinimal(value: boolean): void {
   hudMinimal = value;
   writeStored('mpc-hud-minimal', value ? '1' : '0');
   applyHudMinimalUi();
+  syncCardDismissals();
 }
 
 function toggleHudMinimal(): void {
-  setHudMinimal(!hudMinimal);
+  if (hudMinimal) {
+    setHudMinimal(false);
+    restoreDismissedCards();
+  } else if (dismissedCards.size > 0) {
+    restoreDismissedCards();
+    audio.unlock();
+    audio.play('click');
+    showToast('HUD panels restored.', '🖥️', 1500);
+    return;
+  } else {
+    setHudMinimal(true);
+  }
   audio.unlock();
   audio.play('click');
   showToast(hudMinimal ? 'HUD hidden — press H or tap ▴ to bring it back.' : 'HUD restored.', hudMinimal ? '👁️' : '🖥️', 1700);
@@ -2031,6 +2093,22 @@ function readInput(): ClientInput {
   };
 }
 
+let lastImmediateInputAt = 0;
+/** Send the current input immediately/at 20 Hz independently of the render loop so mobile stalls
+ *  never freeze server-side movement or delay a direction change until pointer-up. */
+function sendLiveInput(force = false): void {
+  if (!joined) return;
+  const now = performance.now();
+  if (!force && now - lastImmediateInputAt < 16) return;
+  lastImmediateInputAt = now;
+  const jail = privateState?.jail;
+  const jailed = !!jail && jail.phase !== 'none';
+  const allowed = joined && !resultOpen && !jailed && !dossierOpen && !missionBoardOpen && !settingsOpen;
+  if (!allowed) moveBasis.active = false;
+  sendMessage({ type: 'input', input: allowed ? readInput() : ZERO_INPUT });
+}
+window.setInterval(() => sendLiveInput(true), 50);
+
 const MOVE_KEYS = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'Space',
 ]);
@@ -2144,6 +2222,7 @@ window.addEventListener('keydown', (event) => {
   if (MOVE_KEYS.has(event.code)) {
     event.preventDefault();
     keys.add(event.code);
+    sendLiveInput();
     return;
   }
   if (event.code === 'KeyE' && !event.repeat) {
@@ -2630,13 +2709,6 @@ function updateGame(dt: number, rawDt: number = dt): void {
       pv.rig.root.visible = pv.area === currentArea && (pv.id === myId || !pv.jailed);
     }
     basementGuardRig.root.visible = false;
-  }
-
-  // send input state at 20 Hz
-  inputAcc += dt;
-  if (inputAcc >= 0.05) {
-    inputAcc = 0;
-    if (joined) sendMessage({ type: 'input', input: active ? input : ZERO_INPUT });
   }
 
   // world markers
@@ -3733,6 +3805,27 @@ rimCmdSettings.addEventListener('click', () => {
   audio.play('click');
   openSettings();
 });
+toastCloseBtn.addEventListener('click', (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  dismissToast();
+});
+interactCloseBtn.addEventListener('click', (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  hintDismissedSig = lastHintSig;
+  interactHint.classList.add('hidden');
+});
+document.getElementById('hud')?.addEventListener('click', (event) => {
+  const target = event.target as HTMLElement | null;
+  const closeBtn = target?.closest<HTMLButtonElement>('[data-card-close]');
+  if (!closeBtn) return;
+  event.preventDefault();
+  event.stopPropagation();
+  dismissCard(closeBtn.dataset.cardClose ?? '');
+  audio.unlock();
+  audio.play('click');
+});
 
 function updateHud(): void {
   if (!joined || !privateState || !lastState) return;
@@ -3935,7 +4028,13 @@ function updateHud(): void {
 
   // ---- interact hint + touch action button
   const hint = jailed || !me ? null : computeHint(me, you);
-  interactHint.classList.toggle('hidden', !hint);
+  const hintSig = hint ? `${hint.cls ?? ''}|${hint.text}` : '';
+  if (hintSig !== lastHintSig) {
+    lastHintSig = hintSig;
+    hintDismissedSig = '';
+  }
+  const showHint = !!hint && hintSig !== hintDismissedSig;
+  interactHint.classList.toggle('hidden', !showHint);
   for (const cls of ['extract', 'danger', 'clue'] as const) interactHint.classList.toggle(cls, hint?.cls === cls);
   if (hint) setText(interactText, hint.text);
   touchActionBtn.disabled = !hint;
@@ -4039,6 +4138,9 @@ function updateFpsGovernor(dt: number): void {
 }
 
 let lastFrame = performance.now();
+let labelAcc = 1;
+let edgeAcc = 1;
+let hudAcc = 1;
 function frame(now: number): void {
   // Keep render/animation dt bounded, but let local prediction cover real wall-clock time on slow
   // frames so the client does not fall behind the 30 Hz server and then visibly snap on release.
@@ -4060,13 +4162,27 @@ function frame(now: number): void {
     joined && self ? { x: self.x, z: self.z, yaw: self.yaw, moving: activeForFollow } : null,
     basementActive && self ? basementFocus : null,
   );
-  if (rimScene) {
-    updateRimUi(rimScene);
-    updateRimTooltip(rimScene);
+  // DOM labels/HUD are expensive on phones; canvas pawns stay 60 fps while DOM overlays
+  // refresh at a lower cadence (still far above what the eye needs for text/pins).
+  labelAcc += rawDt;
+  if (labelAcc >= 0.04) {
+    labelAcc = 0;
+    updateLabels();
   }
-  updateLabels();
-  updateEdgeIndicators();
-  updateHud();
+  edgeAcc += rawDt;
+  if (edgeAcc >= 0.06) {
+    edgeAcc = 0;
+    updateEdgeIndicators();
+  }
+  hudAcc += rawDt;
+  if (hudAcc >= 0.08) {
+    hudAcc = 0;
+    if (rimScene) {
+      updateRimUi(rimScene);
+      updateRimTooltip(rimScene);
+    }
+    updateHud();
+  }
 
   requestAnimationFrame(frame);
 }
