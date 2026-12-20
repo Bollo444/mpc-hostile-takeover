@@ -4041,3 +4041,304 @@ body.touch #interact-hint kbd {
   }
 }
 
+
+/* ============================================== touch camera / controls v2 */
+
+#hud .hud-card {
+  zoom: var(--hud-zoom, 1);
+}
+
+#edge-indicators {
+  position: absolute;
+  inset: 0;
+  z-index: 16;
+  overflow: hidden;
+  pointer-events: none;
+}
+.edge-ind {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 4px 7px 3px;
+  border: 2px solid var(--ink);
+  border-radius: 10px;
+  background: rgba(255, 246, 227, 0.96);
+  color: var(--ink);
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.4px;
+  line-height: 1.1;
+  box-shadow: 0 2px 0 var(--ink);
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+}
+.edge-ind .edge-arrow {
+  display: block;
+  font-size: 14px;
+  line-height: 1;
+  will-change: transform;
+}
+.edge-ind.target {
+  background: var(--coral);
+  color: #fff;
+}
+.edge-ind.clue {
+  background: var(--yellow);
+}
+.edge-ind.extract {
+  background: var(--mint);
+}
+.edge-ind.guard {
+  background: #2c2547;
+  color: var(--yellow);
+}
+.edge-ind.guard.chase {
+  background: var(--coral);
+  color: #fff;
+}
+
+/* Larger floating joystick zone on the left; right side is the look/pinch area. */
+#joystick-zone {
+  width: 52vw;
+  max-width: 420px;
+  height: 56vh;
+  max-height: 560px;
+  z-index: 2;
+}
+#look-zone {
+  position: absolute;
+  right: 0;
+  top: 16%;
+  bottom: 0;
+  width: 56vw;
+  z-index: 1;
+  pointer-events: auto;
+  touch-action: none;
+}
+#touch-actions {
+  z-index: 3;
+}
+.touch-btn.small.recenter {
+  min-width: 46px;
+  width: 46px;
+  padding: 0;
+  font-size: 16px;
+  border-radius: 50%;
+}
+body.left-handed #joystick-zone {
+  left: auto;
+  right: 0;
+}
+body.left-handed #look-zone {
+  right: auto;
+  left: 0;
+}
+body.left-handed #touch-actions {
+  right: auto;
+  left: calc(14px + env(safe-area-inset-left));
+  align-items: flex-start;
+}
+body.left-handed #joystick-base {
+  left: auto;
+  right: calc(26px + env(safe-area-inset-right));
+}
+body.left-handed .mute-fab {
+  right: auto;
+  left: 50%;
+  transform: translateX(-50%);
+}
+@media (max-width: 380px) {
+  .touch-btn.small {
+    min-width: 50px;
+    padding: 4px 6px;
+  }
+  .touch-btn.small.recenter {
+    min-width: 44px;
+    width: 44px;
+  }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  #joystick-zone {
+    width: 42vw;
+    height: 70vh;
+    max-height: none;
+  }
+  #look-zone {
+    top: 10%;
+    width: 52vw;
+  }
+}
+
+/* ---------------------------------------------------------- touch tutorial */
+
+#touch-tutorial {
+  position: absolute;
+  top: 20%;
+  left: 50%;
+  z-index: 27;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: min(330px, 86vw);
+  padding: 10px 13px 10px;
+  border: 3px solid var(--ink);
+  border-radius: 16px;
+  background: rgba(255, 246, 227, 0.97);
+  color: var(--ink);
+  text-align: center;
+  box-shadow: 0 4px 0 var(--ink), 0 14px 30px rgba(0, 0, 0, 0.35);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+#touch-tutorial b {
+  font-family: var(--display);
+  font-size: 17px;
+  letter-spacing: 0.8px;
+}
+#touch-tutorial span {
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+#touch-tutorial button {
+  pointer-events: auto;
+  padding: 5px 14px 4px;
+  border: 2.5px solid var(--ink);
+  border-radius: 10px;
+  background: var(--yellow);
+  color: var(--ink);
+  font-family: var(--display);
+  font-size: 14px;
+  letter-spacing: 0.6px;
+  box-shadow: 0 2px 0 var(--ink);
+  cursor: pointer;
+}
+#touch-tutorial button:active {
+  transform: translateY(2px);
+  box-shadow: none;
+}
+
+/* ------------------------------------------------------------ settings UI */
+
+#settings-overlay {
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(18, 13, 35, 0.78);
+  backdrop-filter: blur(4px);
+}
+.settings-card {
+  position: relative;
+  width: min(560px, 100%);
+  max-height: calc(100dvh - 28px);
+  overflow-y: auto;
+  padding: 20px 20px 16px;
+  border: 4px solid var(--ink);
+  border-radius: 24px;
+  background: var(--cream);
+  color: var(--ink);
+  box-shadow: 0 8px 0 var(--ink), 0 26px 55px rgba(0, 0, 0, 0.5);
+  animation: popIn 0.24s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+.settings-title {
+  margin: 0 0 12px;
+  font-family: var(--display);
+  font-size: clamp(28px, 5vw, 38px);
+  font-weight: 400;
+  letter-spacing: 1px;
+  line-height: 1;
+}
+.settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.settings-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 11px;
+  border: 2.5px solid var(--ink);
+  border-radius: 14px;
+  background: #fffdf6;
+  box-shadow: 0 3px 0 rgba(36, 28, 58, 0.12);
+  cursor: pointer;
+}
+.settings-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.settings-copy b {
+  font-size: 14px;
+  line-height: 1.15;
+}
+.settings-copy small {
+  color: var(--ink-soft);
+  font-size: 10px;
+  line-height: 1.3;
+}
+.settings-row input[type='range'] {
+  width: 120px;
+  accent-color: var(--purple);
+  pointer-events: auto;
+}
+.settings-row output {
+  min-width: 40px;
+  font-size: 12px;
+  font-weight: 900;
+  text-align: right;
+}
+.settings-row input[type='checkbox'] {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--mint);
+  cursor: pointer;
+}
+.settings-row select {
+  padding: 6px 8px;
+  border: 2px solid var(--ink);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.settings-foot {
+  margin: 11px 2px 0;
+  color: var(--ink-soft);
+  font-size: 10px;
+  line-height: 1.4;
+}
+@media (max-width: 640px) {
+  .settings-card {
+    padding: 16px 13px 12px;
+    border-width: 3px;
+    border-radius: 20px;
+  }
+  .settings-row {
+    gap: 8px;
+    padding: 8px 9px;
+  }
+  .settings-row input[type='range'] {
+    width: 88px;
+  }
+  .settings-copy b {
+    font-size: 12.5px;
+  }
+  .settings-copy small {
+    font-size: 9px;
+  }
+  .settings-row select {
+    max-width: 126px;
+    font-size: 11px;
+  }
+}

@@ -55,7 +55,8 @@ import { AudioEngine } from './game/audio';
 import { createGuardRig, createNpcRig, createPlayerRig, type CharacterRig } from './game/characters';
 import { escapeHtml, LabelLayer, type LabelSpec } from './game/labels';
 import { Minimap } from './game/minimap';
-import { CAMERA_MODES, GameView, type CameraModeId } from './game/scene';
+import { CAMERA_MODES, GameView, type CameraModeId, type QualityMode } from './game/scene';
+import { EdgeIndicators, type IndicatorItem } from './game/indicators';
 import { VisionCone } from './game/vision';
 
 // ------------------------------------------------------------------ DOM refs
@@ -136,6 +137,22 @@ const touchCrouchBtn = $<HTMLButtonElement>('touch-crouch-btn');
 const touchSprintBtn = $<HTMLButtonElement>('touch-sprint-btn');
 const touchActionBtn = $<HTMLButtonElement>('touch-action-btn');
 const touchActionSub = $('touch-action-sub');
+const touchLookZone = $('look-zone');
+const touchRecenterBtn = $<HTMLButtonElement>('touch-recenter-btn');
+const touchTutorial = $('touch-tutorial');
+const touchTutorialClose = $<HTMLButtonElement>('touch-tutorial-close');
+const edgeIndicatorsRoot = $('edge-indicators');
+const settingsOverlay = $('settings-overlay');
+const settingsBtn = $<HTMLButtonElement>('settings-btn');
+const menuSettingsBtn = $<HTMLButtonElement>('menu-settings-btn');
+const settingsCloseBtn = $<HTMLButtonElement>('settings-close-btn');
+const setSensitivity = $<HTMLInputElement>('set-sensitivity');
+const setSensitivityVal = $<HTMLOutputElement>('set-sensitivity-val');
+const setInvert = $<HTMLInputElement>('set-invert');
+const setFollow = $<HTMLInputElement>('set-follow');
+const setLefty = $<HTMLInputElement>('set-lefty');
+const setHudScale = $<HTMLSelectElement>('set-hudscale');
+const setQuality = $<HTMLSelectElement>('set-quality');
 
 const jailOverlay = $('jail-overlay');
 const jailGuardLine = $('jail-guard-line');
@@ -216,6 +233,7 @@ const view = new GameView(canvas);
 const labels = new LabelLayer(labelsRoot);
 const minimap = new Minimap(minimapCanvas);
 const audio = new AudioEngine();
+const edgeIndicators = new EdgeIndicators(edgeIndicatorsRoot);
 
 const isTouch =
   (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) ||
@@ -372,9 +390,37 @@ let joyPointer: number | null = null;
 let joyCenter = { x: 0, y: 0 };
 let touchCrouch = false;
 let touchSprint = false;
+let joyEngaged = false;
+const lookPointers = new Map<number, { x: number; y: number }>();
+let lookPrevDist = 0;
+let lookStartAt = 0;
+let lookStartX = 0;
+let lookStartY = 0;
+let lookMoved = 0;
+let lastLookTapAt = -1e9;
+let lastLookTapX = 0;
+let lastLookTapY = 0;
+let tutorialTimer = 0;
+let minimapLastAt = 0;
+
+/** Apply a deadzone + gentle response curve so thumb jitter near the stick centre does not twitch movement. */
+function stickCurve(x: number, y: number): { x: number; y: number } {
+  const len = Math.hypot(x, y);
+  if (!joyEngaged && len < 0.13) return { x: 0, y: 0 };
+  if (joyEngaged && len < 0.07) {
+    joyEngaged = false;
+    return { x: 0, y: 0 };
+  }
+  joyEngaged = true;
+  const remapped = Math.min(1, Math.max(0, (len - 0.13) / 0.87));
+  const curved = Math.pow(remapped, 1.22);
+  if (len < 1e-5) return { x: 0, y: 0 };
+  const scale = curved / len;
+  return { x: x * scale, y: y * scale };
+}
 
 function movementInputHeld(): boolean {
-  if (Math.hypot(joy.x, joy.y) > 0.08) return true;
+  if (Math.hypot(joy.x, joy.y) > 0.1) return true;
   return (
     keys.has('KeyW') ||
     keys.has('ArrowUp') ||
@@ -400,6 +446,7 @@ function resetJoystick(): void {
   joyPointer = null;
   joy.x = 0;
   joy.y = 0;
+  joyEngaged = false;
   moveBasis.active = false;
   joystickKnob.style.transform = 'translate(0px, 0px)';
   joystickBase.classList.remove('active');
@@ -452,8 +499,12 @@ function updateJoystickFromPointer(e: PointerEvent): void {
   joystickKnob.style.transform = `translate(${(joy.x * maxR).toFixed(1)}px, ${(joy.y * maxR).toFixed(1)}px)`;
 }
 
+function gameplayInputBlocked(): boolean {
+  return !joined || basementActive || resultOpen || dossierOpen || missionBoardOpen || settingsOpen;
+}
+
 joystickZone.addEventListener('pointerdown', (e) => {
-  if (!joined || basementActive || resultOpen || dossierOpen || missionBoardOpen) return;
+  if (gameplayInputBlocked()) return;
   if (joyPointer !== null) return; // keep the first finger steering; other fingers hit action buttons
   e.preventDefault();
   e.stopPropagation();
@@ -489,6 +540,72 @@ const endJoystick = (e: PointerEvent): void => {
 joystickZone.addEventListener('pointerup', endJoystick);
 joystickZone.addEventListener('pointercancel', endJoystick);
 joystickZone.addEventListener('lostpointercapture', endJoystick);
+
+// ---- right-side touch look: drag to orbit, pinch to zoom, double-tap to recenter.
+touchLookZone.addEventListener('pointerdown', (e) => {
+  if (gameplayInputBlocked()) return;
+  e.preventDefault();
+  e.stopPropagation();
+  try {
+    touchLookZone.setPointerCapture(e.pointerId);
+  } catch {
+    // pointer capture is best-effort
+  }
+  lookPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (lookPointers.size === 1) {
+    lookStartAt = performance.now();
+    lookStartX = e.clientX;
+    lookStartY = e.clientY;
+    lookMoved = 0;
+  } else if (lookPointers.size === 2) {
+    const [a, b] = [...lookPointers.values()];
+    lookPrevDist = Math.hypot(a!.x - b!.x, a!.y - b!.y);
+  }
+});
+
+touchLookZone.addEventListener('pointermove', (e) => {
+  const prev = lookPointers.get(e.pointerId);
+  if (!prev) return;
+  e.preventDefault();
+  lookPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (lookPointers.size >= 2) {
+    const [a, b] = [...lookPointers.values()];
+    const dist = Math.hypot(a!.x - b!.x, a!.y - b!.y);
+    if (lookPrevDist > 2 && dist > 2) {
+      view.zoomByScale(dist / lookPrevDist);
+    }
+    lookPrevDist = dist;
+    lookMoved += 999;
+    return;
+  }
+  const dx = e.clientX - prev.x;
+  const dy = e.clientY - prev.y;
+  lookMoved += Math.hypot(dx, dy);
+  view.orbitBy(dx, dy);
+});
+
+const endLook = (e: PointerEvent): void => {
+  const prev = lookPointers.get(e.pointerId);
+  if (!prev) return;
+  const wasSingle = lookPointers.size === 1;
+  lookPointers.delete(e.pointerId);
+  lookPrevDist = 0;
+  if (!wasSingle) return;
+  const now = performance.now();
+  const isTap = now - lookStartAt < 300 && lookMoved < 12 && e.pointerType !== 'mouse';
+  if (!isTap) return;
+  if (now - lastLookTapAt < 380 && Math.hypot(e.clientX - lastLookTapX, e.clientY - lastLookTapY) < 60) {
+    lastLookTapAt = -1e9;
+    recenterCamera(true);
+  } else {
+    lastLookTapAt = now;
+    lastLookTapX = e.clientX;
+    lastLookTapY = e.clientY;
+  }
+};
+touchLookZone.addEventListener('pointerup', endLook);
+touchLookZone.addEventListener('pointercancel', endLook);
+touchLookZone.addEventListener('lostpointercapture', endLook);
 
 // ----------------------------------------------------------- 3D world markers
 
@@ -548,6 +665,7 @@ const tonyKeyRing = new THREE.Group();
 }
 basementGuardRig.root.add(tonyKeyRing);
 view.scene.add(basementGuardRig.root);
+view.syncOutlines(basementGuardRig.root);
 
 function createClueMarker(x: number, z: number, area: AreaId): ClueMarkerView {
   const group = new THREE.Group();
@@ -628,6 +746,7 @@ function initAttractCast(): void {
     const rig = createNpcRig(def);
     rig.root.position.set(home.x, 0, home.z);
     view.scene.add(rig.root);
+    view.syncOutlines(rig.root);
     npcViews.set(def.id, {
       def,
       area: def.area,
@@ -651,6 +770,7 @@ function initAttractCast(): void {
     rig.root.position.set(home.x, 0, home.z);
     rig.root.rotation.y = homeYaw;
     view.scene.add(rig.root);
+    view.syncOutlines(rig.root);
     const cone = new VisionCone(view.scene);
     cone.update(home.x, home.z, homeYaw, 'patrol', 1);
     guardViews.set(def.id, {
@@ -729,6 +849,7 @@ function ensurePlayerView(snap: PlayerSnapshot): PlayerView {
     rig.root.position.set(snap.x, 0, snap.z);
     rig.root.rotation.y = snap.yaw;
     view.scene.add(rig.root);
+    view.syncOutlines(rig.root);
     pv = {
       id: snap.id,
       name: snap.name,
@@ -780,6 +901,8 @@ function setBasementVisual(active: boolean): void {
   appEl.classList.toggle('jailed', active);
   if (active) {
     resetJoystick();
+    lookPointers.clear();
+    lookPrevDist = 0;
     keys.clear();
     touchCrouch = false;
     touchSprint = false;
@@ -904,10 +1027,17 @@ function applyWelcome(msg: Extract<ServerMessage, { type: 'welcome' }>): void {
   clockInBtn.blur();
   keys.clear();
   resetJoystick();
+  lookPointers.clear();
+  lookPrevDist = 0;
   touchCrouch = false;
   touchSprint = false;
   syncTouchToggles();
   updateMuteUi();
+  view.syncOutlines();
+  touchTutorial.classList.add('hidden');
+  window.setTimeout(() => {
+    if (joined) maybeShowTouchTutorial();
+  }, 750);
 }
 
 function applyState(msg: StateMessage): void {
@@ -938,7 +1068,7 @@ function applyState(msg: StateMessage): void {
   }
   if (me) {
     const err = Math.hypot(me.x - me.tx, me.z - me.tz);
-    if (err > 1.2 || jailedNow || areaChanged) {
+    if (err > 3.5 || jailedNow || areaChanged) {
       me.x = me.tx;
       me.z = me.tz;
       me.yaw = me.tyaw;
@@ -1222,9 +1352,14 @@ function leaveToMenu(reason: string): void {
   barkLabels.clear();
   keys.clear();
   resetJoystick();
+  lookPointers.clear();
+  lookPrevDist = 0;
   touchCrouch = false;
   touchSprint = false;
   syncTouchToggles();
+  hideTouchTutorial(false);
+  closeSettings();
+  edgeIndicators.clear();
   window.clearTimeout(menuHideTimer);
   setBasementVisual(false);
   menuEl.classList.remove('hidden', 'closing');
@@ -1333,6 +1468,99 @@ function writeStored(key: string, value: string): void {
   }
 }
 
+// --------------------------------------------------------------- settings
+
+interface GameSettings {
+  sensitivity: number;
+  invertY: boolean;
+  autoFollow: boolean;
+  leftHanded: boolean;
+  hudScale: number;
+  quality: QualityMode;
+}
+
+function clampNumber(value: number, lo: number, hi: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.max(lo, Math.min(hi, value));
+}
+
+function loadSettings(): GameSettings {
+  const rawQuality = readStored('mpc-set-quality');
+  const quality: QualityMode = rawQuality === 'high' || rawQuality === 'low' || rawQuality === 'auto' ? rawQuality : 'auto';
+  return {
+    sensitivity: clampNumber(Number.parseFloat(readStored('mpc-set-sensitivity') ?? '1'), 0.4, 2, 1),
+    invertY: readStored('mpc-set-invert') === '1',
+    autoFollow: readStored('mpc-set-follow') === '1',
+    leftHanded: readStored('mpc-set-lefty') === '1',
+    hudScale: clampNumber(Number.parseFloat(readStored('mpc-set-hudscale') ?? '1'), 0.85, 1.15, 1),
+    quality,
+  };
+}
+
+const settings: GameSettings = loadSettings();
+let settingsOpen = false;
+
+function syncSettingsUi(): void {
+  setSensitivity.value = settings.sensitivity.toFixed(2);
+  setSensitivityVal.textContent = `${settings.sensitivity.toFixed(2)}×`;
+  setInvert.checked = settings.invertY;
+  setFollow.checked = settings.autoFollow;
+  setLefty.checked = settings.leftHanded;
+  setHudScale.value = String(settings.hudScale);
+  setQuality.value = settings.quality;
+}
+
+function applySettings(): void {
+  view.setLookSensitivity(settings.sensitivity);
+  view.setInvertY(settings.invertY);
+  view.setAutoFollow(settings.autoFollow);
+  appEl.classList.toggle('left-handed', settings.leftHanded);
+  appEl.style.setProperty('--hud-zoom', String(settings.hudScale));
+  view.setQualityMode(settings.quality);
+  resetFpsGovernor();
+  syncSettingsUi();
+}
+
+function openSettings(): void {
+  if (settingsOpen) return;
+  settingsOpen = true;
+  keys.clear();
+  resetJoystick();
+  lookPointers.clear();
+  settingsOverlay.classList.remove('hidden');
+  syncSettingsUi();
+  audio.unlock();
+  audio.play('click');
+}
+
+function closeSettings(): void {
+  if (!settingsOpen) return;
+  settingsOpen = false;
+  settingsOverlay.classList.add('hidden');
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+}
+
+function recenterCamera(announce = false): void {
+  const self = myId ? playerViews.get(myId) : null;
+  view.recenter(self?.yaw ?? view.cameraYaw);
+  if (announce) showToast('Camera recentered behind you.', '🎯', 1400);
+}
+
+function hideTouchTutorial(persist = true): void {
+  touchTutorial.classList.add('hidden');
+  window.clearTimeout(tutorialTimer);
+  if (persist) writeStored('mpc-touch-tutorial-seen', '1');
+}
+
+function maybeShowTouchTutorial(): void {
+  if (!isTouch || settingsOpen) return;
+  if (readStored('mpc-touch-tutorial-seen') === '1') return;
+  touchTutorial.classList.remove('hidden');
+  window.clearTimeout(tutorialTimer);
+  tutorialTimer = window.setTimeout(() => hideTouchTutorial(true), 9000);
+}
+
+
 function setCameraMode(id: CameraModeId, persist = true, announce = false): void {
   const def = CAMERA_MODES.find((mode) => mode.id === id);
   if (!def) return;
@@ -1422,7 +1650,9 @@ function toggleHudMinimal(): void {
 
 function initHudPrefs(): void {
   for (const id of HUD_PANELS) {
-    panelCollapsed[id] = readStored(`mpc-hud-${id}`) === '1';
+    const stored = readStored(`mpc-hud-${id}`);
+    // First-run touch layout starts compact so the 3D view has room; the minimap stays visible.
+    panelCollapsed[id] = stored === null ? isTouch && id !== 'minimap' : stored === '1';
     applyPanelUi(id);
   }
   hudMinimal = readStored('mpc-hud-minimal') === '1';
@@ -1693,8 +1923,9 @@ function readInput(): ClientInput {
   if (keys.has('KeyS') || keys.has('ArrowDown')) rawDz += 1;
   if (keys.has('KeyA') || keys.has('ArrowLeft')) rawDx -= 1;
   if (keys.has('KeyD') || keys.has('ArrowRight')) rawDx += 1;
-  rawDx += joy.x;
-  rawDz += joy.y;
+  const stick = stickCurve(joy.x, joy.y);
+  rawDx += stick.x;
+  rawDz += stick.y;
   const len = Math.hypot(rawDx, rawDz);
   const crouch = keys.has('ShiftLeft') || keys.has('ShiftRight') || touchCrouch;
   const sprint = (keys.has('Space') && !crouch) || (touchSprint && !crouch);
@@ -1706,20 +1937,17 @@ function readInput(): ClientInput {
     rawDx /= len;
     rawDz /= len;
   }
-  const keySig = DIRECTION_KEYS.filter((code) => keys.has(code)).join(',');
-  if (!moveBasis.active) {
-    moveBasis.active = true;
-    moveBasis.yaw = view.cameraYaw;
-    moveBasis.keySig = keySig;
-  } else if (keySig !== moveBasis.keySig) {
-    // A changed key combination re-bases onto the camera the player is currently looking through.
-    moveBasis.keySig = keySig;
-    moveBasis.yaw = view.cameraYaw;
-  }
+  // Always camera-relative against the *current* view yaw. The camera only moves when the
+  // player explicitly orbits/zooms/recenters (or opts into auto-follow), so stick direction
+  // stays stable and matches what is on screen.
+  const yaw = view.cameraYaw;
+  moveBasis.active = true;
+  moveBasis.yaw = yaw;
+  moveBasis.keySig = DIRECTION_KEYS.filter((code) => keys.has(code)).join(',');
   const forward = -rawDz;
   const right = rawDx;
-  const s = Math.sin(moveBasis.yaw);
-  const c = Math.cos(moveBasis.yaw);
+  const s = Math.sin(yaw);
+  const c = Math.cos(yaw);
   return {
     dx: s * forward - c * right,
     dz: c * forward + s * right,
@@ -1733,6 +1961,13 @@ const MOVE_KEYS = new Set([
 ]);
 
 window.addEventListener('keydown', (event) => {
+  if (settingsOpen) {
+    if (event.code === 'Escape') {
+      event.preventDefault();
+      closeSettings();
+    }
+    return;
+  }
   const target = event.target as HTMLElement | null;
   if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
 
@@ -1775,6 +2010,15 @@ window.addEventListener('keydown', (event) => {
       audio.unlock();
       audio.play('click');
       cycleCameraMode();
+    }
+    return;
+  }
+  if (event.code === 'KeyR' && !event.repeat) {
+    if (joined && !dossierOpen && !resultOpen && !missionBoardOpen && !basementActive) {
+      event.preventDefault();
+      audio.unlock();
+      audio.play('click');
+      recenterCamera(true);
     }
     return;
   }
@@ -1843,16 +2087,20 @@ window.addEventListener('keyup', (event) => {
 window.addEventListener('blur', () => {
   clearKeys();
   resetJoystick();
+  lookPointers.clear();
+  lookPrevDist = 0;
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     clearKeys();
     resetJoystick();
+    lookPointers.clear();
+    lookPrevDist = 0;
   }
 });
 
 window.addEventListener('wheel', (event) => {
-  if (!joined) return;
+  if (!joined || settingsOpen || dossierOpen || resultOpen || missionBoardOpen) return;
   event.preventDefault();
   view.zoomBy(event.deltaY > 0 ? 0.065 : -0.065);
 }, { passive: false });
@@ -1927,6 +2175,58 @@ cameraCycleBtn.addEventListener('click', () => {
 
 hudToggleBtn.addEventListener('click', () => {
   toggleHudMinimal();
+});
+
+// Settings + touch tutorial controls
+settingsBtn.addEventListener('click', openSettings);
+menuSettingsBtn.addEventListener('click', openSettings);
+settingsCloseBtn.addEventListener('click', closeSettings);
+settingsOverlay.addEventListener('click', (event) => {
+  if (event.target === settingsOverlay) closeSettings();
+});
+setSensitivity.addEventListener('input', () => {
+  settings.sensitivity = clampNumber(Number.parseFloat(setSensitivity.value), 0.4, 2, 1);
+  view.setLookSensitivity(settings.sensitivity);
+  setSensitivityVal.textContent = `${settings.sensitivity.toFixed(2)}×`;
+  writeStored('mpc-set-sensitivity', settings.sensitivity.toFixed(2));
+});
+setInvert.addEventListener('change', () => {
+  settings.invertY = setInvert.checked;
+  view.setInvertY(settings.invertY);
+  writeStored('mpc-set-invert', settings.invertY ? '1' : '0');
+});
+setFollow.addEventListener('change', () => {
+  settings.autoFollow = setFollow.checked;
+  view.setAutoFollow(settings.autoFollow);
+  writeStored('mpc-set-follow', settings.autoFollow ? '1' : '0');
+});
+setLefty.addEventListener('change', () => {
+  settings.leftHanded = setLefty.checked;
+  appEl.classList.toggle('left-handed', settings.leftHanded);
+  writeStored('mpc-set-lefty', settings.leftHanded ? '1' : '0');
+});
+setHudScale.addEventListener('change', () => {
+  settings.hudScale = clampNumber(Number.parseFloat(setHudScale.value), 0.85, 1.15, 1);
+  appEl.style.setProperty('--hud-zoom', String(settings.hudScale));
+  writeStored('mpc-set-hudscale', String(settings.hudScale));
+});
+setQuality.addEventListener('change', () => {
+  const next = setQuality.value;
+  settings.quality = next === 'high' || next === 'low' ? next : 'auto';
+  view.setQualityMode(settings.quality);
+  resetFpsGovernor();
+  writeStored('mpc-set-quality', settings.quality);
+});
+
+bindPress(touchRecenterBtn, () => {
+  audio.unlock();
+  audio.play('click');
+  recenterCamera(true);
+});
+bindPress(touchTutorialClose, () => {
+  audio.unlock();
+  audio.play('click');
+  hideTouchTutorial(true);
 });
 
 for (const btn of panelToggleBtns) {
@@ -2064,6 +2364,7 @@ window.addEventListener('pointerdown', () => audio.unlock(), { once: true });
   setConnectingUi(false);
   updateMuteUi();
   syncTouchToggles();
+  applySettings();
 }
 
 // ------------------------------------------------------------ frame updates
@@ -2074,7 +2375,7 @@ function lerpAngle(a: number, b: number, t: number): number {
   return a + d * t;
 }
 
-function updateGame(dt: number): void {
+function updateGame(dt: number, rawDt: number = dt): void {
   // Attract-mode / interpolated world actors
   const aNpc = 1 - Math.exp(-dt * 11);
   for (const n of npcViews.values()) {
@@ -2108,7 +2409,7 @@ function updateGame(dt: number): void {
   const self = myId ? playerViews.get(myId) ?? null : null;
   const jail = privateState?.jail ?? null;
   const jailed = !!jail && jail.phase !== 'none';
-  const active = joined && !!self && !resultOpen && !jailed && !dossierOpen && !missionBoardOpen;
+  const active = joined && !!self && !resultOpen && !jailed && !dossierOpen && !missionBoardOpen && !settingsOpen;
   let input: ClientInput = ZERO_INPUT;
   if (active) input = readInput();
 
@@ -2135,19 +2436,28 @@ function updateGame(dt: number): void {
         const speed = input.crouch ? DETECTION.playerCrouchSpeed : input.sprint ? DETECTION.playerSprintSpeed : DETECTION.playerWalkSpeed;
         const bx = self.x;
         const bz = self.z;
-        movePlayer(self, input.dx * speed * dt, input.dz * speed * dt, DETECTION.playerRadius, !!privateState?.lobbyAccess, currentArea);
+        // Substep collision movement across the full real frame interval (max 0.05s per step).
+        let remaining = rawDt;
+        while (remaining > 1e-4) {
+          const step = Math.min(0.05, remaining);
+          movePlayer(self, input.dx * speed * step, input.dz * speed * step, DETECTION.playerRadius, !!privateState?.lobbyAccess, currentArea);
+          remaining -= step;
+        }
         self.selfMoving = Math.hypot(self.x - bx, self.z - bz) > 0.004;
         self.yaw = Math.atan2(input.dx, input.dz);
       }
       const err = Math.hypot(self.x - self.tx, self.z - self.tz);
-      if (err > 1.1) {
+      if (err > 3.5) {
+        // Genuine teleport (respawn / jail swap) rather than normal latency drift.
         self.x = self.tx;
         self.z = self.tz;
         self.yaw = self.tyaw;
-      } else if (!self.selfMoving && err > 0.05) {
-        const k = Math.min(1, dt * 11);
+      } else if (err > 0.04) {
+        // Gently bleed off prediction drift instead of snapping and rubber-banding.
+        const k = Math.min(1, dt * (self.selfMoving ? 6 : 12));
         self.x += (self.tx - self.x) * k;
         self.z += (self.tz - self.z) * k;
+        if (!self.selfMoving) self.yaw = lerpAngle(self.yaw, self.tyaw, k);
       }
     } else if (!jailed) {
       // Reading a result / dossier: stay glued to the server position.
@@ -2287,6 +2597,26 @@ function computeHint(me: PlayerView, you: PrivateState): HintResult | null {
   if (c.state === 'exfil' && area === 'ground' && inExtractionZone(me.x, me.z)) {
     return { text: 'Extract & close the contract', cls: 'extract', touchSub: 'EXTRACT' };
   }
+  // Clue/target within reach beats elevators and lobby fixtures — same priority as the server's interact handler.
+  if (c.state === 'active') {
+    if (c.mystery && !c.targetId) {
+      let nearest: { room: string; d: number } | null = null;
+      for (const clue of c.clues) {
+        if (clue.collected || clue.area !== area) continue;
+        const d = Math.hypot(clue.x - me.x, clue.z - me.z);
+        if (d <= CLUE_RANGE && (!nearest || d < nearest.d)) nearest = { room: clue.room, d };
+      }
+      if (nearest) return { text: `Read clue in ${nearest.room}`, cls: 'clue', touchSub: 'CLUE' };
+    } else {
+      const targetDef = c.targetId ? npcDefById(c.targetId) : undefined;
+      if (targetDef && targetDef.area === area) {
+        const tv = npcViews.get(targetDef.id);
+        if (tv && tv.alive && Math.hypot(me.x - tv.x, me.z - tv.z) <= 2.2) {
+          return { text: `Eliminate ${targetDef.name}`, cls: 'danger', touchSub: 'HIT' };
+        }
+      }
+    }
+  }
   const tp = travelPointNear(area, me.x, me.z);
   if (tp) {
     if (area === 'ground' && !you.lobbyAccess) {
@@ -2315,26 +2645,6 @@ function computeHint(me: PlayerView, you: PrivateState): HintResult | null {
         : { text: 'Turnstile needs an ID — visit the badge kiosk', cls: '', touchSub: 'NEED ID' };
     }
   }
-  if (c.state === 'active') {
-    if (c.mystery && !c.targetId) {
-      let nearest: { room: string; d: number } | null = null;
-      for (const clue of c.clues) {
-        if (clue.collected || clue.area !== area) continue;
-        const d = Math.hypot(clue.x - me.x, clue.z - me.z);
-        if (d <= CLUE_RANGE && (!nearest || d < nearest.d)) nearest = { room: clue.room, d };
-      }
-      if (nearest) return { text: `Read clue in ${nearest.room}`, cls: 'clue', touchSub: 'CLUE' };
-      return null;
-    }
-    const targetDef = c.targetId ? npcDefById(c.targetId) : undefined;
-    if (targetDef && targetDef.area === area) {
-      const tv = npcViews.get(targetDef.id);
-      if (tv && tv.alive && Math.hypot(me.x - tv.x, me.z - tv.z) <= 2.2) {
-        return { text: `Eliminate ${targetDef.name}`, cls: 'danger', touchSub: 'HIT' };
-      }
-    }
-    return null;
-  }
   return null;
 }
 
@@ -2342,11 +2652,14 @@ function updateLabels(): void {
   const w = window.innerWidth;
   const h = window.innerHeight;
   const specs: LabelSpec[] = [];
+  const npcRevealDist = isTouch ? 8.5 : 11.5;
+  const elevatorRevealDist = isTouch ? 14 : 18;
+  const doorRevealDist = isTouch ? 16 : 22;
+  const self = myId ? playerViews.get(myId) : undefined;
   for (const [id, b] of [...barkLabels]) {
     if (clientTime > b.until + 0.6) barkLabels.delete(id);
   }
   if (joined && !basementActive) {
-    const self = myId ? playerViews.get(myId) : undefined;
     const c = privateState?.contract;
     for (const pv of playerViews.values()) {
       if (pv.jailed || pv.area !== currentArea) continue;
@@ -2406,7 +2719,7 @@ function updateLabels(): void {
           x: tp.x,
           y: 2.55,
           z: tp.z,
-          hidden: dist > 18,
+          hidden: dist > elevatorRevealDist,
           dim: true,
         });
       }
@@ -2419,7 +2732,7 @@ function updateLabels(): void {
           x: FRONT_DOOR.x,
           y: 3.35,
           z: FRONT_DOOR.outsideZ,
-          hidden: frontDist > 22,
+          hidden: frontDist > doorRevealDist,
           dim: true,
         });
         const backDist = Math.hypot(self.x - BACK_DOOR.x, self.z - BACK_DOOR.z);
@@ -2430,7 +2743,7 @@ function updateLabels(): void {
           x: BACK_DOOR.x,
           y: 2.95,
           z: BACK_DOOR.z - 0.7,
-          hidden: backDist > 18,
+          hidden: backDist > doorRevealDist,
           dim: true,
         });
       }
@@ -2448,7 +2761,7 @@ function updateLabels(): void {
         x: n.x,
         y: 2.42,
         z: n.z,
-        hidden: !isTarget && dist > 11.5,
+        hidden: !isTarget && dist > npcRevealDist,
         dim: !isTarget,
       });
     }
@@ -2499,6 +2812,96 @@ function updateLabels(): void {
   }
 
   labels.update(view.camera, specs, w, h);
+}
+
+function updateEdgeIndicators(): void {
+  if (
+    !joined ||
+    !privateState ||
+    basementActive ||
+    view.menuMode ||
+    settingsOpen ||
+    resultOpen ||
+    missionBoardOpen ||
+    dossierOpen
+  ) {
+    edgeIndicators.clear();
+    return;
+  }
+  const self = myId ? playerViews.get(myId) : null;
+  if (!self) {
+    edgeIndicators.clear();
+    return;
+  }
+  const c = privateState.contract;
+  const items: IndicatorItem[] = [];
+  if (c.state === 'active') {
+    const tv = c.targetId ? npcViews.get(c.targetId) : undefined;
+    if (tv && tv.alive && tv.area === currentArea) {
+      items.push({
+        key: 'target',
+        kind: 'target',
+        x: tv.x,
+        y: 1.9,
+        z: tv.z,
+        label: `TARGET · ${Math.round(Math.hypot(self.x - tv.x, self.z - tv.z))}m`,
+      });
+    }
+    let nearestClue: { x: number; z: number; dist: number } | null = null;
+    for (const clue of c.clues) {
+      if (clue.collected || clue.area !== currentArea) continue;
+      const d = Math.hypot(self.x - clue.x, self.z - clue.z);
+      if (!nearestClue || d < nearestClue.dist) nearestClue = { x: clue.x, z: clue.z, dist: d };
+    }
+    if (nearestClue) {
+      items.push({
+        key: 'clue',
+        kind: 'clue',
+        x: nearestClue.x,
+        y: 1.8,
+        z: nearestClue.z,
+        label: `CLUE · ${Math.round(nearestClue.dist)}m`,
+      });
+    }
+    if (currentArea === 'ground' && !privateState.lobbyAccess) {
+      if (!privateState.hasId) {
+        items.push({ key: 'kiosk', kind: 'clue', x: KIOSK_POS.x, y: 1.7, z: KIOSK_POS.z, label: 'PRINT ID' });
+      } else {
+        items.push({
+          key: 'gate',
+          kind: 'extract',
+          x: (LOBBY_GATE_X_MIN + LOBBY_GATE_X_MAX) / 2,
+          y: 1.6,
+          z: LOBBY_GATE_Z,
+          label: 'SCAN ID',
+        });
+      }
+    }
+  } else if (c.state === 'exfil' && currentArea === 'ground') {
+    items.push({ key: 'extract', kind: 'extract', x: EXTRACT_CENTER.x, y: 1.7, z: EXTRACT_CENTER.z, label: 'EXTRACT' });
+  }
+  const guardReveal = isTouch ? 22 : 30;
+  for (const g of guardViews.values()) {
+    if (g.area !== currentArea) continue;
+    const dist = Math.hypot(self.x - g.x, self.z - g.z);
+    if (g.state === 'patrol' && dist > guardReveal) continue;
+    items.push({
+      key: `guard:${g.def.id}`,
+      kind: 'guard',
+      x: g.x,
+      y: 1.7,
+      z: g.z,
+      label: g.state === 'chase' ? 'CHASE' : g.state === 'suspicious' ? 'LOOKING' : 'SECURITY',
+      state: g.state,
+    });
+  }
+  const compact = window.innerHeight < 560;
+  const pad = isTouch
+    ? compact
+      ? { top: 58, right: 26, bottom: 150, left: 26 }
+      : { top: 96, right: 28, bottom: 168, left: 28 }
+    : { top: 70, right: 40, bottom: 60, left: 40 };
+  edgeIndicators.update(view.camera, items, window.innerWidth, window.innerHeight, pad);
 }
 
 const PHONE_DIR_ICON: Record<PhoneDir, string> = { up: '↑', down: '↓', left: '←', right: '→' };
@@ -2965,15 +3368,20 @@ function updateHud(): void {
   setText(touchActionSub, hint ? hint.touchSub : jailed ? 'JAILED' : 'INTERACT');
 
   // ---- touch controls visibility (phone hiding now lives inside the lockup panel)
-  const showTouch = isTouch && joined && !jailed && !resultOpen && !dossierOpen && !missionBoardOpen && !view.menuMode;
+  const showTouch = isTouch && joined && !jailed && !resultOpen && !dossierOpen && !missionBoardOpen && !settingsOpen && !view.menuMode;
   if (!showTouch && joyPointer !== null) resetJoystick();
   touchControls.classList.toggle('hidden', !showTouch);
 
   // ---- dossier
   if (dossierOpen) updateDossierContent();
 
-  // ---- minimap
-  minimap.render({
+  // ---- minimap (throttled, and skipped while hidden/collapsed)
+  const showMinimap = !hudMinimal && !panelCollapsed.minimap && !jailed;
+  const nowMs = performance.now();
+  const minimapGap = isTouch ? 85 : 32;
+  if (showMinimap && nowMs - minimapLastAt >= minimapGap) {
+    minimapLastAt = nowMs;
+    minimap.render({
     area: currentArea,
     players: [...playerViews.values()]
       .filter((pv) => pv.area === currentArea)
@@ -2997,25 +3405,86 @@ function updateHud(): void {
         ? c.clues.filter((cl) => cl.area === currentArea).map((cl) => ({ x: cl.x, z: cl.z, collected: cl.collected }))
         : [],
     time: clientTime,
-  });
+    });
+  }
 }
 
 // ------------------------------------------------------------------ main loop
 
+let governorTime = 0;
+let governorFrames = 0;
+let governorLow = 0;
+let governorHigh = 0;
+let governorCooldown = 0.8;
+
+function resetFpsGovernor(): void {
+  governorTime = 0;
+  governorFrames = 0;
+  governorLow = 0;
+  governorHigh = 0;
+  governorCooldown = 0.8;
+}
+
+/** Adaptive resolution / outline fallback for the auto quality tier. */
+function updateFpsGovernor(dt: number): void {
+  if (settings.quality !== 'auto') return;
+  governorTime += dt;
+  governorFrames += 1;
+  governorCooldown = Math.max(0, governorCooldown - dt);
+  if (governorTime < 1.25) return;
+  const fps = governorFrames / governorTime;
+  governorTime = 0;
+  governorFrames = 0;
+  if (fps < 27) {
+    governorHigh = 0;
+    governorLow += 1;
+    if (governorCooldown > 0) return;
+    const scale = view.resolutionScaleFactor;
+    if (scale > 0.57) {
+      view.setResolutionScale(Math.max(0.55, scale - 0.15));
+      governorCooldown = 0.7;
+    } else if (governorLow >= 2 && view.outlinesVisible) {
+      view.setOutlinesSuppressed(true);
+      governorCooldown = 1.5;
+    }
+  } else if (fps > 54) {
+    governorLow = 0;
+    governorHigh += 1;
+    if (governorCooldown > 0 || governorHigh < 3) return;
+    const scale = view.resolutionScaleFactor;
+    if (scale < 0.99) {
+      view.setResolutionScale(Math.min(1, scale + 0.1));
+      governorCooldown = 1;
+    }
+    governorHigh = 0;
+  } else {
+    governorLow = 0;
+    governorHigh = 0;
+  }
+}
+
 let lastFrame = performance.now();
 function frame(now: number): void {
-  const dt = Math.min(0.05, Math.max(0, (now - lastFrame) / 1000));
+  // Keep render/animation dt bounded, but let local prediction cover real wall-clock time on slow
+  // frames so the client does not fall behind the 30 Hz server and then visibly snap on release.
+  const rawDt = Math.min(1, Math.max(0, (now - lastFrame) / 1000));
+  const dt = Math.min(0.05, rawDt);
   lastFrame = now;
   clientTime += dt;
 
-  updateGame(dt);
+  updateGame(dt, rawDt);
   const self = myId ? playerViews.get(myId) ?? null : null;
+  const activeForFollow =
+    joined && !!self && !basementActive && !resultOpen && !dossierOpen && !missionBoardOpen && !settingsOpen && self.selfMoving;
+  // Adaptive quality governor (auto mode only)
+  updateFpsGovernor(dt);
   view.update(
     dt,
-    joined && self ? { x: self.x, z: self.z, yaw: self.yaw } : null,
+    joined && self ? { x: self.x, z: self.z, yaw: self.yaw, moving: activeForFollow } : null,
     basementActive && self ? basementFocus : null,
   );
   updateLabels();
+  updateEdgeIndicators();
   updateHud();
 
   requestAnimationFrame(frame);
@@ -3040,7 +3509,17 @@ requestAnimationFrame(frame);
     ? (() => {
         const s = playerViews.get(myId);
         return s
-          ? { x: +s.x.toFixed(2), z: +s.z.toFixed(2), area: s.area, name: s.name, color: s.color, jailed: s.jailed, agentId: s.agentId }
+          ? {
+              x: +s.x.toFixed(2),
+              z: +s.z.toFixed(2),
+              netX: +s.tx.toFixed(2),
+              netZ: +s.tz.toFixed(2),
+              area: s.area,
+              name: s.name,
+              color: s.color,
+              jailed: s.jailed,
+              agentId: s.agentId,
+            }
           : null;
       })()
     : null,
@@ -3068,8 +3547,23 @@ requestAnimationFrame(frame);
   phoneUsed: privateState?.phoneUsed ?? false,
   phoneTaken: privateState?.phoneTaken ?? false,
   camYaw: +view.cameraYaw.toFixed(3),
+  cameraPitch: +((view.cameraPitch * 180) / Math.PI).toFixed(2),
+  cameraZoom: +view.cameraZoom.toFixed(3),
+  cameraDistance: +view.cameraDistance.toFixed(2),
+  cameraFov: +view.fieldOfView.toFixed(1),
+  autoFollow: view.autoFollowEnabled,
+  sensitivity: view.sensitivity,
   cameraMode: cameraModeId,
   cameraModes: CAMERA_MODES.map((mode) => mode.id),
+  settings: { ...settings },
+  settingsOpen,
+  resolutionScale: +view.resolutionScaleFactor.toFixed(2),
+  outlinesVisible: view.outlinesVisible,
+  quality: view.quality,
+  worldsBuilt: view.worldCount,
+  worldBatch: view.world.batchStats,
+  edgeIndicators: edgeIndicators.indicatorCount,
+  touchTutorialOpen: !touchTutorial.classList.contains('hidden'),
   hudMinimal,
   hudPanels: { ...panelCollapsed },
   camera: {

@@ -8,6 +8,7 @@ export interface Focus {
   x: number;
   z: number;
   yaw?: number;
+  moving?: boolean;
 }
 
 export interface ScreenPoint {
@@ -17,6 +18,7 @@ export interface ScreenPoint {
 }
 
 export type CameraModeId = 'chase' | 'close' | 'high' | 'top';
+export type QualityMode = 'auto' | 'high' | 'low';
 
 export interface CameraModeDef {
   id: CameraModeId;
@@ -25,13 +27,22 @@ export interface CameraModeDef {
   hint: string;
   fov: number;
   rig: {
+    /** Orbit distance from the look target at zoom 1. */
     dist: number;
-    height: number;
-    ahead: number;
+    /** Elevation of the camera above the look target, in degrees. */
+    pitch: number;
+    /** Height of the point the camera orbits around and looks at. */
     lookY: number;
+    /** How far ahead of the orbit centre the view looks, in world units. */
+    ahead: number;
+    /** Closest the camera may be pulled in by wall collision. */
     minDist: number;
     collision: boolean;
   };
+}
+
+function deg(degrees: number): number {
+  return (degrees * Math.PI) / 180;
 }
 
 export const CAMERA_MODES: readonly CameraModeDef[] = [
@@ -41,7 +52,7 @@ export const CAMERA_MODES: readonly CameraModeDef[] = [
     shortLabel: 'CHASE',
     hint: 'Classic behind-the-agent view',
     fov: 54,
-    rig: { dist: 4.9, height: 2.85, ahead: 1.1, lookY: 1.45, minDist: 1.45, collision: true },
+    rig: { dist: 5.0, pitch: 24, lookY: 0.95, ahead: 0.9, minDist: 1.45, collision: true },
   },
   {
     id: 'close',
@@ -49,7 +60,7 @@ export const CAMERA_MODES: readonly CameraModeDef[] = [
     shortLabel: 'CLOSE',
     hint: 'Tighter over-the-shoulder framing',
     fov: 50,
-    rig: { dist: 3.55, height: 2.25, ahead: 0.7, lookY: 1.3, minDist: 1.2, collision: true },
+    rig: { dist: 3.4, pitch: 20, lookY: 1.0, ahead: 0.5, minDist: 1.2, collision: true },
   },
   {
     id: 'high',
@@ -57,7 +68,7 @@ export const CAMERA_MODES: readonly CameraModeDef[] = [
     shortLabel: 'HIGH',
     hint: 'Raised angle with a wider view',
     fov: 56,
-    rig: { dist: 6.4, height: 5.6, ahead: 1.7, lookY: 0.8, minDist: 2.1, collision: false },
+    rig: { dist: 6.8, pitch: 48, lookY: 0.7, ahead: 1.2, minDist: 2.1, collision: true },
   },
   {
     id: 'top',
@@ -65,7 +76,7 @@ export const CAMERA_MODES: readonly CameraModeDef[] = [
     shortLabel: 'TOP',
     hint: 'Overhead tactical view',
     fov: 48,
-    rig: { dist: 4.2, height: 12.0, ahead: 0.35, lookY: 0.0, minDist: 3.4, collision: false },
+    rig: { dist: 12.2, pitch: 82, lookY: 0.2, ahead: 0.3, minDist: 3.4, collision: true },
   },
 ];
 
@@ -83,12 +94,18 @@ function lerpAngle(a: number, b: number, t: number): number {
   return a + d * t;
 }
 
-/** Owns the renderer, third-person follow camera, lights, office world, basement set, and effects. */
+function angleDelta(from: number, to: number): number {
+  const tau = Math.PI * 2;
+  return ((((to - from + Math.PI) % tau) + tau) % tau) - Math.PI;
+}
+
+/** Owns the renderer, free-orbit third-person follow camera, lights, worlds, basement set, and effects. */
 export class GameView {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
-  private readonly worlds: Record<AreaId, OfficeWorld>;
+  private readonly worlds: Partial<Record<AreaId, OfficeWorld>> = {};
+  private readonly softwareRenderer: boolean;
   readonly basement: BasementWorld;
   readonly fx: FxSystem;
   readonly lowPower: boolean;
@@ -99,14 +116,29 @@ export class GameView {
   private zoom = 1;
   private zoomTarget = 1;
   private cameraModeId: CameraModeId = 'chase';
-  /** Camera orbit yaw; sits behind the agent along their facing direction. */
+  /** Free-orbit camera yaw (also the horizontal look direction, camera -> player). */
   private camYaw = Math.PI;
+  private targetYaw = Math.PI;
+  /** Elevation above the look target; higher sees more of the floor around the player. */
+  private camPitch = deg(24);
+  private targetPitch = deg(24);
+  private camDist = 5.0;
+  private lookSensitivity = 1;
+  private invertY = false;
+  private autoFollow = false;
+  private lastOrbitAt = -1e9;
+  private readonly focusPos = new THREE.Vector3(64, 0, 48);
+  private hasFocus = false;
   private readonly look = new THREE.Vector3(64, 0, 48);
   private readonly desiredPos = new THREE.Vector3();
   private readonly desiredLook = new THREE.Vector3();
   private menuTime = 0;
   private elapsed = 0;
   private shake = 0;
+  private qualityMode: QualityMode = 'auto';
+  private outlinesSuppressed = false;
+  private resolutionScale = 1;
+  private builtWorlds = 0;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
@@ -128,6 +160,7 @@ export class GameView {
     } catch {
       software = false;
     }
+    this.softwareRenderer = software;
     this.lowPower = lightTier || software;
     this.renderer.setClearColor('#2a2348', 1);
     this.renderer.shadowMap.enabled = !this.lowPower;
@@ -166,14 +199,8 @@ export class GameView {
     fill.position.set(-24, 22, -14);
     this.scene.add(fill);
 
-    const worlds = {} as Record<AreaId, OfficeWorld>;
-    for (const id of AREA_IDS) {
-      const w = new OfficeWorld(id);
-      w.group.visible = id === 'ground';
-      this.scene.add(w.group);
-      worlds[id] = w;
-    }
-    this.worlds = worlds;
+    // Worlds are built lazily per floor to keep load time and memory down on phones.
+    this.ensureWorld('ground');
 
     this.basement = new BasementWorld();
     this.scene.add(this.basement.group);
@@ -183,23 +210,48 @@ export class GameView {
     this.resize();
   }
 
-  resize(): void {
+  private ensureWorld(area: AreaId): OfficeWorld {
+    let world = this.worlds[area];
+    if (!world) {
+      world = new OfficeWorld(area);
+      this.worlds[area] = world;
+      this.builtWorlds += 1;
+      this.scene.add(world.group);
+      if (this.outlinesSuppressed) this.syncOutlines(world.group);
+    }
+    world.group.visible = area === this.area && !this.basementMode;
+    return world;
+  }
+
+  private applyRendererSize(): void {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.lowPower ? 1.25 : 2));
+    const cap = this.lowPower ? 1.25 : 2;
+    const base = Math.min(window.devicePixelRatio || 1, cap);
+    const effective = Math.max(0.45, base * this.resolutionScale);
+    this.renderer.setPixelRatio(effective);
     this.renderer.setSize(w, h, false);
     const aspect = w / Math.max(1, h);
     this.camera.aspect = aspect;
     this.refreshLens();
   }
 
-  /** Pick the field of view for the active camera preset, widening it on portrait phones. */
+  resize(): void {
+    this.applyRendererSize();
+  }
+
+  /** Pick the lens for the active preset; portrait screens keep a usable horizontal field of view. */
   private refreshLens(): void {
     const aspect = this.camera.aspect;
-    const portraitBoost = aspect < 0.8 ? 9 : aspect < 1.15 ? 5 : 0;
     const base = this.basementMode ? 54 : cameraModeDef(this.cameraModeId).fov;
-    const next = base + portraitBoost;
-    if (this.camera.fov !== next) {
+    let next = base;
+    if (aspect < 1.25 && aspect > 0.05) {
+      const targetHorizDeg = aspect < 0.8 ? 64 : 70;
+      const needed =
+        (2 * Math.atan(Math.tan(deg(targetHorizDeg) / 2) / Math.max(0.3, aspect)) * 180) / Math.PI;
+      next = Math.min(92, Math.max(base, needed));
+    }
+    if (Math.abs(this.camera.fov - next) > 0.05) {
       this.camera.fov = next;
       this.camera.updateProjectionMatrix();
     }
@@ -209,36 +261,149 @@ export class GameView {
     return this.camYaw;
   }
 
+  get cameraPitch(): number {
+    return this.camPitch;
+  }
+
+  get cameraZoom(): number {
+    return this.zoomTarget;
+  }
+
+  get cameraDistance(): number {
+    return this.camDist;
+  }
+
   get cameraMode(): CameraModeId {
     return this.cameraModeId;
   }
 
-  /** Switch between the office camera presets (the basement set keeps its own framing). */
+  get fieldOfView(): number {
+    return this.camera.fov;
+  }
+
+  get resolutionScaleFactor(): number {
+    return this.resolutionScale;
+  }
+
+  get outlinesVisible(): boolean {
+    return !this.outlinesSuppressed;
+  }
+
+  get quality(): QualityMode {
+    return this.qualityMode;
+  }
+
+  get worldCount(): number {
+    return this.builtWorlds;
+  }
+
+  get autoFollowEnabled(): boolean {
+    return this.autoFollow;
+  }
+
+  get sensitivity(): number {
+    return this.lookSensitivity;
+  }
+
+  setLookSensitivity(value: number): void {
+    this.lookSensitivity = clamp(value, 0.2, 3);
+  }
+
+  setInvertY(enabled: boolean): void {
+    this.invertY = enabled;
+  }
+
+  setAutoFollow(enabled: boolean): void {
+    this.autoFollow = enabled;
+  }
+
+  /** Switch quality tier: low drops ink outlines and renders at a lower resolution scale. */
+  setQualityMode(mode: QualityMode): void {
+    this.qualityMode = mode;
+    const suppress = mode === 'low';
+    if (this.outlinesSuppressed !== suppress) {
+      this.outlinesSuppressed = suppress;
+      this.syncOutlines();
+    }
+    this.setResolutionScale(mode === 'low' ? 0.8 : 1);
+  }
+
+  setOutlinesSuppressed(suppressed: boolean): void {
+    if (this.outlinesSuppressed === suppressed) return;
+    this.outlinesSuppressed = suppressed;
+    this.syncOutlines();
+  }
+
+  /** Apply current outline visibility to the scene, or just one newly added rig. */
+  syncOutlines(root?: THREE.Object3D): void {
+    const target = root ?? this.scene;
+    target.traverse((obj) => {
+      if (obj.userData.outline === true) obj.visible = !this.outlinesSuppressed;
+    });
+  }
+
+  setResolutionScale(scale: number): void {
+    const next = clamp(scale, 0.55, 1);
+    if (Math.abs(next - this.resolutionScale) < 0.01) return;
+    this.resolutionScale = next;
+    this.applyRendererSize();
+  }
+
+  /** Switch between the office camera presets (keeps the orbit yaw, resets pitch + zoom). */
   setCameraMode(mode: CameraModeId): void {
     if (this.cameraModeId === mode) return;
     this.cameraModeId = mode;
+    const rig = cameraModeDef(mode).rig;
+    this.targetPitch = deg(rig.pitch);
+    this.zoomTarget = 1;
     this.refreshLens();
   }
 
-  /** The currently displayed floor / ground-floor world. */
+  /** The currently displayed floor / ground-floor world (built on first use). */
   get world(): OfficeWorld {
-    return this.worlds[this.area];
+    return this.ensureWorld(this.area);
   }
 
   /** Swap the visible floor world without touching the basement set. */
   setArea(area: AreaId): void {
     if (this.area === area) return;
     this.area = area;
+    this.ensureWorld(area);
     for (const id of AREA_IDS) {
-      this.worlds[id].group.visible = id === area && !this.basementMode;
+      const world = this.worlds[id];
+      if (world) world.group.visible = id === area && !this.basementMode;
     }
   }
 
-  /** Snap the follow camera behind a new facing direction (spawn, basement swap). */
+  /** Snap the follow camera to a preset orientation (spawn, area change, basement swap). */
   resetFollow(yaw: number): void {
     this.camYaw = yaw;
+    this.targetYaw = yaw;
+    this.camPitch = deg(cameraModeDef(this.cameraModeId).rig.pitch);
+    this.targetPitch = this.camPitch;
+    this.camDist = cameraModeDef(this.cameraModeId).rig.dist;
     this.zoom = 1;
     this.zoomTarget = 1;
+    this.hasFocus = false;
+    this.lastOrbitAt = this.elapsed;
+  }
+
+  /** Free-orbit look drag in screen pixels. Drag right turns the view right; drag up raises the camera. */
+  orbitBy(dxPixels: number, dyPixels: number): void {
+    const yawDelta = dxPixels * 0.0052 * this.lookSensitivity;
+    this.targetYaw -= yawDelta;
+    const vertical = dyPixels * 0.0038 * this.lookSensitivity;
+    this.targetPitch = clamp(this.targetPitch + (this.invertY ? vertical : -vertical), deg(10), deg(86));
+    this.lastOrbitAt = this.elapsed;
+  }
+
+  /** Return the orbit yaw to the player's current facing (with preset default pitch + zoom). */
+  recenter(yaw?: number): void {
+    if (yaw !== undefined) this.targetYaw = yaw;
+    const rig = cameraModeDef(this.cameraModeId).rig;
+    this.targetPitch = deg(rig.pitch);
+    this.zoomTarget = 1;
+    this.lastOrbitAt = this.elapsed;
   }
 
   setMenuMode(menu: boolean): void {
@@ -253,17 +418,55 @@ export class GameView {
   setBasementMode(on: boolean): void {
     if (this.basementMode === on) return;
     this.basementMode = on;
-    for (const id of AREA_IDS) this.worlds[id].group.visible = id === this.area && !on;
+    for (const id of AREA_IDS) {
+      const world = this.worlds[id];
+      if (world) world.group.visible = id === this.area && !on;
+    }
     this.basement.setVisible(on);
     this.refreshLens();
   }
 
   zoomBy(delta: number): void {
-    this.zoomTarget = clamp(this.zoomTarget + delta, 0.82, 1.34);
+    this.zoomTarget = clamp(this.zoomTarget + delta, 0.6, 1.6);
+  }
+
+  /** Pinch zoom: factor > 1 means fingers spread (zoom in, move the camera closer). */
+  zoomByScale(factor: number): void {
+    if (!Number.isFinite(factor) || factor <= 0) return;
+    this.zoomTarget = clamp(this.zoomTarget / factor, 0.6, 1.6);
   }
 
   addShake(amount: number): void {
     this.shake = Math.min(0.55, this.shake + amount);
+  }
+
+  /** Pull the camera in when a wall or tall prop would sit between it and the player. */
+  private resolveCameraDistance(
+    tx: number,
+    ty: number,
+    tz: number,
+    dx: number,
+    dy: number,
+    dz: number,
+    maxDist: number,
+    minDist: number,
+  ): number {
+    const def = areaDef(this.area);
+    const steps = Math.max(2, Math.ceil(maxDist / 0.25));
+    for (let i = 1; i <= steps; i++) {
+      const s = (maxDist * i) / steps;
+      const px = tx + dx * s;
+      const py = ty + dy * s;
+      const pz = tz + dz * s;
+      if (py > 2.72) continue; // above wall height: overhead views can see over walls
+      const col = Math.floor(px / TILE);
+      const row = Math.floor(pz / TILE);
+      if (row === def.rowsCount - 1) continue; // south edge is a low cutaway ledge
+      if (col < 0 || col >= def.cols || row < 0 || row >= def.rowsCount || blocksCameraAt(this.area, col, row)) {
+        return Math.max(minDist, s - 0.35);
+      }
+    }
+    return maxDist;
   }
 
   update(dt: number, focus: Focus | null, basementFocus?: Focus | null): void {
@@ -285,6 +488,7 @@ export class GameView {
       const bf = basementFocus ?? { x: this.basement.playerAnchor.x, z: this.basement.playerAnchor.z, yaw: 0 };
       const targetYaw = bf.yaw ?? 0;
       this.camYaw = lerpAngle(this.camYaw, targetYaw, 1 - Math.exp(-dt * 6.5));
+      this.targetYaw = this.camYaw;
       const fwdX = Math.sin(this.camYaw);
       const fwdZ = Math.cos(this.camYaw);
       const dist = (aspect < 1 ? 3.45 : 3.85) * this.zoom;
@@ -297,44 +501,57 @@ export class GameView {
       this.camera.position.lerp(this.desiredPos, k);
       this.look.lerp(this.desiredLook, 1 - Math.exp(-dt * 10));
     } else {
-      this.zoom += (this.zoomTarget - this.zoom) * (1 - Math.exp(-dt * 7));
+      this.zoom += (this.zoomTarget - this.zoom) * (1 - Math.exp(-dt * 10));
       const fx = focus?.x ?? 64;
       const fz = focus?.z ?? 48;
-      if (focus?.yaw !== undefined) {
-        this.camYaw = lerpAngle(this.camYaw, focus.yaw, 1 - Math.exp(-dt * 7));
+
+      // Smooth the orbit pivot so client prediction jitter does not shake the camera.
+      if (!this.hasFocus) {
+        this.focusPos.set(fx, 0, fz);
+        this.hasFocus = true;
+      } else {
+        const fk = 1 - Math.exp(-dt * 22);
+        this.focusPos.x += (fx - this.focusPos.x) * fk;
+        this.focusPos.z += (fz - this.focusPos.z) * fk;
       }
-      const rig = cameraModeDef(this.cameraModeId).rig;
-      const tall = aspect < 1 ? clamp(1 / aspect, 1, 1.25) : 1;
-      const dist = rig.dist * this.zoom * tall;
-      const height = rig.height + (aspect < 1 ? (rig.height > 5 ? 0.45 : 0.2) : 0);
-      const fwdX = Math.sin(this.camYaw);
-      const fwdZ = Math.cos(this.camYaw);
-      const backX = -fwdX;
-      const backZ = -fwdZ;
-      // Pull shoulder-level cameras in when an interior wall or tall prop sits between them and the agent.
-      let d = dist;
-      if (rig.collision) {
-        const maxCheck = dist * 0.72;
-        const def = areaDef(this.area);
-        for (let s = 0.7; s <= maxCheck; s += 0.28) {
-          const px = fx + backX * s;
-          const pz = fz + backZ * s;
-          const col = Math.floor(px / TILE);
-          const row = Math.floor(pz / TILE);
-          if (row === def.rowsCount - 1) continue; // south edge is a low cutaway ledge, not a wall
-          if (col < 0 || col >= def.cols || row < 0 || row >= def.rowsCount || blocksCameraAt(this.area, col, row)) {
-            d = Math.max(rig.minDist, s - 0.4);
-            break;
-          }
+
+      // Optional soft auto-follow: only recenters behind movement after the player stops steering the camera.
+      if (this.autoFollow && focus?.yaw !== undefined && focus.moving && this.elapsed - this.lastOrbitAt > 1.2) {
+        const delta = angleDelta(this.targetYaw, focus.yaw);
+        if (Math.abs(delta) > 0.02) {
+          this.targetYaw += delta * (1 - Math.exp(-dt * 2.1));
         }
       }
-      const cx = fx + backX * d;
-      const cz = fz + backZ * d;
-      this.desiredPos.set(cx, height, cz);
-      this.desiredLook.set(fx + fwdX * rig.ahead, rig.lookY, fz + fwdZ * rig.ahead);
-      const k = 1 - Math.exp(-dt * 9);
-      this.camera.position.lerp(this.desiredPos, k);
-      this.look.lerp(this.desiredLook, 1 - Math.exp(-dt * 12));
+
+      const yawK = 1 - Math.exp(-dt * 18);
+      this.camYaw = lerpAngle(this.camYaw, this.targetYaw, yawK);
+      this.camPitch += (this.targetPitch - this.camPitch) * (1 - Math.exp(-dt * 16));
+
+      const rig = cameraModeDef(this.cameraModeId).rig;
+      const tall = aspect < 1 ? clamp(1 / aspect, 1, 1.12) : 1;
+      const desiredDist = rig.dist * this.zoom * tall;
+      const fwdX = Math.sin(this.camYaw);
+      const fwdZ = Math.cos(this.camYaw);
+      const targetX = this.focusPos.x + fwdX * rig.ahead;
+      const targetZ = this.focusPos.z + fwdZ * rig.ahead;
+      const targetY = rig.lookY;
+      const cp = Math.cos(this.camPitch);
+      const sp = Math.sin(this.camPitch);
+      const bx = -fwdX * cp;
+      const bz = -fwdZ * cp;
+
+      let allowed = desiredDist;
+      if (rig.collision) {
+        allowed = this.resolveCameraDistance(targetX, targetY, targetZ, bx, sp, bz, desiredDist, rig.minDist);
+      }
+      const distK = 1 - Math.exp(-dt * (allowed < this.camDist ? 22 : 7));
+      this.camDist += (allowed - this.camDist) * distK;
+
+      this.desiredPos.set(targetX + bx * this.camDist, targetY + sp * this.camDist, targetZ + bz * this.camDist);
+      this.desiredLook.set(targetX, targetY, targetZ);
+      // Angles and focus are already smoothed, so place the camera directly in orbit space (no wall-cutting lerps).
+      this.camera.position.copy(this.desiredPos);
+      this.look.copy(this.desiredLook);
     }
     this.camera.lookAt(this.look);
 
@@ -347,7 +564,7 @@ export class GameView {
       }
     }
 
-    if (!this.menuMode && !this.basementMode) this.worlds[this.area].update(dt);
+    if (!this.menuMode && !this.basementMode) this.world.update(dt);
     this.fx.update(dt);
     this.renderer.render(this.scene, this.camera);
   }

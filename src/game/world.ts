@@ -19,7 +19,7 @@ import {
   type AreaId,
   type ZoneId,
 } from '../../shared/map';
-import { flatMat, makeCanvasTexture, toonMat, outlineGroup } from './materials';
+import { flatMat, makeCanvasTexture, toonMat, outlineGroup, outlineMat } from './materials';
 
 /** Interior wall height. The south outer wall is a low cutaway ledge so the camera can see the lobby. */
 const WALL_H = 2.45;
@@ -251,6 +251,9 @@ export class OfficeWorld {
   private gateOpenUntil = -1;
   private gateOpenAmount = 0;
   private time = 0;
+  private batchMergedBase = 0;
+  private batchMergedOutlines = 0;
+  private batchGroups = 0;
 
   constructor(area: AreaId = 'ground') {
     this.area = area;
@@ -277,6 +280,224 @@ export class OfficeWorld {
       this.buildExtraction();
     }
     this.buildElevators();
+    this.markDynamicParts();
+    this.batchStaticGeometry();
+  }
+
+  /** Objects whose transform/material animates in update() must stay as individual meshes. */
+  private markDynamicParts(): void {
+    for (const b of this.blinkers) b.mesh.userData.dynamic = true;
+    for (const a of this.gateArms) a.pivot.userData.dynamic = true;
+    for (const arc of this.extractArcs) arc.userData.dynamic = true;
+    for (const ring of this.rings) ring.userData.dynamic = true;
+    if (this.extractGem) this.extractGem.userData.dynamic = true;
+    if (this.extractGlow) this.extractGlow.userData.dynamic = true;
+  }
+
+  get batchStats(): { mergedBase: number; mergedOutlines: number; groups: number } {
+    return { mergedBase: this.batchMergedBase, mergedOutlines: this.batchMergedOutlines, groups: this.batchGroups };
+  }
+
+  /**
+   * Collapse the thousands of static furniture/decoration meshes into a handful of merged meshes
+   * (one per material) plus a single merged ink-outline mesh. Dynamic props, textured signs,
+   * transparent glass, floor/wall instanced meshes, and sprites are left untouched.
+   */
+  private batchStaticGeometry(): void {
+    this.group.updateMatrixWorld(true);
+    const invGroup = new THREE.Matrix4().copy(this.group.matrixWorld).invert();
+    const relMatrix = (obj: THREE.Object3D): THREE.Matrix4 => new THREE.Matrix4().multiplyMatrices(invGroup, obj.matrixWorld);
+    const items: Array<{ mesh: THREE.Mesh; matrix: THREE.Matrix4 }> = [];
+
+    const visit = (obj: THREE.Object3D, dynamicAncestor: boolean): void => {
+      const isDynamic = dynamicAncestor || obj.userData.dynamic === true;
+      if (
+        !isDynamic &&
+        obj instanceof THREE.Mesh &&
+        !(obj as THREE.InstancedMesh).isInstancedMesh &&
+        obj.userData.outline !== true &&
+        obj.visible &&
+        obj.renderOrder === 0
+      ) {
+        const mat = obj.material;
+        const geo = obj.geometry as THREE.BufferGeometry;
+        const hasOnlyOutlineChildren = obj.children.every((c) => c.userData.outline === true);
+        const mergeable =
+          !Array.isArray(mat) &&
+          (mat as THREE.Material).transparent !== true &&
+          !(mat as THREE.MeshBasicMaterial).map &&
+          ((mat as THREE.Material as { isMeshToonMaterial?: boolean }).isMeshToonMaterial === true ||
+            (mat as THREE.Material as { isMeshBasicMaterial?: boolean }).isMeshBasicMaterial === true);
+        if (
+          mergeable &&
+          hasOnlyOutlineChildren &&
+          geo &&
+          geo.getAttribute('position') &&
+          geo.getAttribute('normal') &&
+          !geo.morphAttributes?.position
+        ) {
+          items.push({ mesh: obj, matrix: relMatrix(obj) });
+        }
+      }
+      for (const child of obj.children) visit(child, isDynamic);
+    };
+    visit(this.group, false);
+
+    const buckets = new Map<string, { material: THREE.Material; cast: boolean; receive: boolean; items: typeof items }>();
+    for (const item of items) {
+      const mesh = item.mesh;
+      const mat = mesh.material as THREE.Material;
+      const key = `${mat.uuid}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}`;
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        bucket = { material: mat, cast: mesh.castShadow, receive: mesh.receiveShadow, items: [] };
+        buckets.set(key, bucket);
+      }
+      bucket.items.push(item);
+    }
+
+    const removed = new Set<THREE.Mesh>();
+    const outlineItems: Array<{ geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }> = [];
+
+    const transformed = (source: Array<{ mesh: THREE.Mesh; matrix: THREE.Matrix4 }>): THREE.BufferGeometry | null => {
+      let vertexCount = 0;
+      let indexCount = 0;
+      for (const { mesh } of source) {
+        const pos = mesh.geometry.getAttribute('position');
+        if (!pos) return null;
+        const idx = mesh.geometry.getIndex();
+        vertexCount += pos.count;
+        indexCount += idx ? idx.count : pos.count;
+      }
+      if (vertexCount === 0) return null;
+      const positions = new Float32Array(vertexCount * 3);
+      const normals = new Float32Array(vertexCount * 3);
+      const indices = new Uint32Array(indexCount);
+      const v = new THREE.Vector3();
+      const n = new THREE.Vector3();
+      const normalMatrix = new THREE.Matrix3();
+      let vo = 0;
+      let io = 0;
+      for (let s = 0; s < source.length; s++) {
+        const item = source[s]!;
+        const geo = item.mesh.geometry;
+        const pos = geo.getAttribute('position');
+        const norm = geo.getAttribute('normal');
+        const idx = geo.getIndex();
+        normalMatrix.getNormalMatrix(item.matrix);
+        for (let i = 0; i < pos.count; i++) {
+          v.fromBufferAttribute(pos, i).applyMatrix4(item.matrix);
+          positions[(vo + i) * 3] = v.x;
+          positions[(vo + i) * 3 + 1] = v.y;
+          positions[(vo + i) * 3 + 2] = v.z;
+          if (norm) {
+            n.fromBufferAttribute(norm, i).applyMatrix3(normalMatrix).normalize();
+            normals[(vo + i) * 3] = n.x;
+            normals[(vo + i) * 3 + 1] = n.y;
+            normals[(vo + i) * 3 + 2] = n.z;
+          }
+        }
+        if (idx) {
+          for (let i = 0; i < idx.count; i++) indices[io + i] = idx.getX(i) + vo;
+          io += idx.count;
+        } else {
+          for (let i = 0; i < pos.count; i++) indices[io + i] = vo + i;
+          io += pos.count;
+        }
+        vo += pos.count;
+      }
+      const out = new THREE.BufferGeometry();
+      out.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      out.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+      out.setIndex(new THREE.Uint32BufferAttribute(indices, 1));
+      out.computeBoundingSphere();
+      return out;
+    };
+
+    for (const bucket of buckets.values()) {
+      if (bucket.items.length < 2) continue;
+      const geometry = transformed(bucket.items);
+      if (!geometry) continue;
+      const merged = new THREE.Mesh(geometry, bucket.material);
+      merged.castShadow = bucket.cast;
+      merged.receiveShadow = bucket.receive;
+      merged.userData.batch = true;
+      merged.matrixAutoUpdate = false;
+      this.group.add(merged);
+      this.batchMergedBase += bucket.items.length;
+      this.batchGroups += 1;
+      for (const item of bucket.items) {
+        removed.add(item.mesh);
+        for (const child of item.mesh.children) {
+          if (child instanceof THREE.Mesh && child.userData.outline === true) {
+            child.updateMatrix();
+            const outlineMatrix = new THREE.Matrix4().multiplyMatrices(item.matrix, child.matrix);
+            outlineItems.push({ geometry: child.geometry as THREE.BufferGeometry, matrix: outlineMatrix });
+          }
+        }
+      }
+    }
+
+    for (const mesh of removed) mesh.removeFromParent();
+
+    if (outlineItems.length > 0) {
+      // Outlines can reuse different source geometries, so transform them directly into one ink mesh.
+      let vertexCount = 0;
+      let indexCount = 0;
+      for (const item of outlineItems) {
+        const pos = item.geometry.getAttribute('position')!;
+        const idx = item.geometry.getIndex();
+        vertexCount += pos.count;
+        indexCount += idx ? idx.count : pos.count;
+      }
+      const positions = new Float32Array(vertexCount * 3);
+      const normals = new Float32Array(vertexCount * 3);
+      const indices = new Uint32Array(indexCount);
+      const v = new THREE.Vector3();
+      const n = new THREE.Vector3();
+      const nm = new THREE.Matrix3();
+      let vo = 0;
+      let io = 0;
+      for (const item of outlineItems) {
+        const pos = item.geometry.getAttribute('position')!;
+        const norm = item.geometry.getAttribute('normal');
+        const idx = item.geometry.getIndex();
+        nm.getNormalMatrix(item.matrix);
+        for (let i = 0; i < pos.count; i++) {
+          v.fromBufferAttribute(pos, i).applyMatrix4(item.matrix);
+          positions[(vo + i) * 3] = v.x;
+          positions[(vo + i) * 3 + 1] = v.y;
+          positions[(vo + i) * 3 + 2] = v.z;
+          if (norm) {
+            n.fromBufferAttribute(norm, i).applyMatrix3(nm).normalize();
+            normals[(vo + i) * 3] = n.x;
+            normals[(vo + i) * 3 + 1] = n.y;
+            normals[(vo + i) * 3 + 2] = n.z;
+          }
+        }
+        if (idx) {
+          for (let i = 0; i < idx.count; i++) indices[io + i] = idx.getX(i) + vo;
+          io += idx.count;
+        } else {
+          for (let i = 0; i < pos.count; i++) indices[io + i] = vo + i;
+          io += pos.count;
+        }
+        vo += pos.count;
+      }
+      const outlineGeo = new THREE.BufferGeometry();
+      outlineGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      outlineGeo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+      outlineGeo.setIndex(new THREE.Uint32BufferAttribute(indices, 1));
+      outlineGeo.computeBoundingSphere();
+      const mergedOutline = new THREE.Mesh(outlineGeo, outlineMat());
+      mergedOutline.castShadow = false;
+      mergedOutline.receiveShadow = false;
+      mergedOutline.userData.outline = true;
+      mergedOutline.userData.batch = true;
+      mergedOutline.matrixAutoUpdate = false;
+      this.group.add(mergedOutline);
+      this.batchMergedOutlines = outlineItems.length;
+    }
   }
 
   private cell(col: number, row: number): string {

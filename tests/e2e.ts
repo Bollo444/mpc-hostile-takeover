@@ -16,7 +16,17 @@ interface DebugShape {
   touch: boolean;
   area: AreaId;
   areas: AreaId[];
-  self: { x: number; z: number; area: AreaId; name: string; color: string; jailed: boolean; agentId: string } | null;
+  self: {
+    x: number;
+    z: number;
+    netX: number;
+    netZ: number;
+    area: AreaId;
+    name: string;
+    color: string;
+    jailed: boolean;
+    agentId: string;
+  } | null;
   players: Array<{ id: string; name: string; agentId: string; area: AreaId; x: number; z: number; self: boolean; jailed: boolean }>;
   contract: {
     state: string;
@@ -67,8 +77,30 @@ interface DebugShape {
   phoneUsed: boolean;
   phoneTaken: boolean;
   camYaw: number;
+  cameraPitch: number;
+  cameraZoom: number;
+  cameraDistance: number;
+  cameraFov: number;
+  autoFollow: boolean;
+  sensitivity: number;
   cameraMode: string;
   cameraModes: string[];
+  settings: {
+    sensitivity: number;
+    invertY: boolean;
+    autoFollow: boolean;
+    leftHanded: boolean;
+    hudScale: number;
+    quality: string;
+  };
+  settingsOpen: boolean;
+  resolutionScale: number;
+  outlinesVisible: boolean;
+  quality: string;
+  worldsBuilt: number;
+  worldBatch: { mergedBase: number; mergedOutlines: number; groups: number };
+  edgeIndicators: number;
+  touchTutorialOpen: boolean;
   hudMinimal: boolean;
   hudPanels: { objective: boolean; alert: boolean; cash: boolean; minimap: boolean };
   camera: { x: number; y: number; z: number };
@@ -221,8 +253,8 @@ async function holdKeysUntil(
           let d: DebugShape | null = null;
           try {
             d = w.__MPC_DEBUG__ ? w.__MPC_DEBUG__() : null;
-            if (d && pred(d)) {
-              state.result = d;
+            if (d && pred(d.self ? { ...d, self: { ...d.self, x: d.self.netX, z: d.self.netZ } } : d)) {
+              state.result = d.self ? { ...d, self: { ...d.self, x: d.self.netX, z: d.self.netZ } } : d;
               state.done = true;
               for (let i = 0; i < keyNames.length; i++) {
                 w.dispatchEvent(new KeyboardEvent('keyup', { key: keyNames[i], code: keyCodes[i], bubbles: true }));
@@ -337,8 +369,8 @@ async function holdJoystickUntil(
           let d: DebugShape | null = null;
           try {
             d = w.__MPC_DEBUG__ ? w.__MPC_DEBUG__() : null;
-            if (d && pred(d)) {
-              state.result = d;
+            if (d && pred(d.self ? { ...d, self: { ...d.self, x: d.self.netX, z: d.self.netZ } } : d)) {
+              state.result = d.self ? { ...d, self: { ...d.self, x: d.self.netX, z: d.self.netZ } } : d;
               state.done = true;
               zone.dispatchEvent(
                 new PointerEvent('pointerup', {
@@ -538,8 +570,8 @@ async function holdJoystickTapButtonUntil(
                 multi.tapX = d.self.x;
                 multi.tapZ = d.self.z;
               }
-              if (multi.tapped && pred(d) && Math.hypot(d.self.x - multi.tapX, d.self.z - multi.tapZ) > 0.35) {
-                state.result = d;
+              if (multi.tapped && pred(d.self ? { ...d, self: { ...d.self, x: d.self.netX, z: d.self.netZ } } : d) && Math.hypot(d.self.x - multi.tapX, d.self.z - multi.tapZ) > 0.35) {
+                state.result = d.self ? { ...d, self: { ...d.self, x: d.self.netX, z: d.self.netZ } } : d;
                 state.done = true;
                 zone.dispatchEvent(
                   new PointerEvent('pointerup', {
@@ -716,6 +748,7 @@ async function run(): Promise<void> {
     assert.deepEqual(menuHigh.cameraModes, ['chase', 'close', 'high', 'top']);
     assert.equal(await alice.evaluate(() => localStorage.getItem('mpc-camera-view')), 'high', 'camera choice is saved');
     assert.equal(await alice.getAttribute('.camera-opt[data-camera="high"]', 'aria-checked'), 'true');
+    assert.ok(menu.render.calls < 3000, `static batching keeps menu draw calls mobile-friendly: ${menu.render.calls}`);
     await alice.click('.camera-opt[data-camera="chase"]');
     await waitDebug(alice, (d) => d.cameraMode === 'chase', 2000);
     await alice.click('.agent-btn[data-agent-id="wrench"]');
@@ -864,10 +897,20 @@ async function run(): Promise<void> {
     assert.ok(aEast.self!.x > GATE_POS.x, `Alice walks east toward the turnstile lane: x=${aEast.self!.x}`);
     // Let the last queued input settle before walking into the barrier.
     await alice.waitForTimeout(500);
-    const aFollow = await waitDebug(alice, (d) => !!d.self && d.camYaw > 0.8 && d.camYaw < 2.2, 2500);
+    // The camera now orbits freely: moving does not spin it unless auto-follow is enabled.
+    const aStable = await waitDebug(
+      alice,
+      (d) =>
+        !!d.self &&
+        d.camYaw > 2.6 &&
+        d.camYaw < 3.7 &&
+        Math.abs(d.camera.x - d.self!.x) < 1.2 &&
+        d.autoFollow === false,
+      2500,
+    );
     assert.ok(
-      aFollow.camera.x < aFollow.self!.x - 0.8,
-      `third-person camera swings behind Alice as she moves east: cam x=${aFollow.camera.x}, player x=${aFollow.self!.x}`,
+      Math.abs(aStable.camera.x - aStable.self!.x) < 1.2,
+      `camera holds its orbit yaw while Alice moves east: cam x=${aStable.camera.x}, player x=${aStable.self!.x}`,
     );
     const aAtGate = await holdWorldKeysUntil(alice, 0, -1, (d) => !!d.self && d.self.z <= 60.55, 8000);
     assert.ok(aAtGate.self!.z >= LOBBY_GATE_Z + 0.4, `unbadged Alice is stopped by the turnstile barrier: z=${aAtGate.self!.z}`);
@@ -896,6 +939,18 @@ async function run(): Promise<void> {
     const aEntered = await holdWorldKeysUntil(alice, 0, -1, (d) => !!d.self && d.self.z < 58.5, 6000);
     assert.ok(aEntered.self!.z < LOBBY_GATE_Z - 1.5, `badged Alice walks into the office: z=${aEntered.self!.z}`);
     console.log(`[e2e] desktop ID flow: printed at kiosk, scanned at turnstile, entered office at (${aEntered.self!.x}, ${aEntered.self!.z})`);
+    // Desktop wheel zoom + R recenter (reset zoom/pitch/yaw behind facing).
+    await alice.mouse.move(640, 400);
+    await alice.mouse.wheel(0, -240);
+    const aZoomed = await waitDebug(alice, (d) => d.cameraZoom < 0.95, 2000);
+    assert.ok(aZoomed.cameraZoom < 0.95, `wheel zooms the camera in: zoom=${aZoomed.cameraZoom}`);
+    await alice.keyboard.press('r');
+    const aRecentered = await waitDebug(
+      alice,
+      (d) => d.cameraZoom > 0.97 && d.cameraPitch > 22 && d.cameraPitch < 26 && Math.abs(d.camYaw - Math.PI) < 0.12,
+      2500,
+    );
+    assert.ok(Math.abs(aRecentered.camYaw - Math.PI) < 0.12, 'R recenters the camera behind Alice');
 
     // ------------------------------------------------------- Bob (mobile touch)
     const bobCtx = await browser.newContext({
@@ -928,6 +983,66 @@ async function run(): Promise<void> {
     assert.equal(await bob.isVisible('#joystick-base'), true);
     assert.equal(await bob.isVisible('#touch-action-btn'), true);
     assert.equal(await bob.isVisible('#minimap'), true, 'minimap stays available on mobile');
+    assert.equal(bJoined.hudPanels.objective, true, 'touch starts with compact collapsed objective');
+    assert.equal(bJoined.hudPanels.alert, true, 'touch starts with compact collapsed alert');
+    assert.equal(bJoined.hudPanels.cash, true, 'touch starts with compact collapsed cash');
+    assert.equal(await bob.isVisible('#alert-body'), false, 'compact alert body is collapsed by default on touch');
+    assert.equal(await bob.isVisible('#alert-mini-text'), true, 'compact alert summary is visible by default on touch');
+    assert.ok(bJoined.edgeIndicators >= 1, `off-screen indicators guide the player: ${bJoined.edgeIndicators}`);
+
+    // First-run touch tutorial explains the new look controls.
+    await waitDebug(bob, (d) => d.touchTutorialOpen, 4000);
+    assert.match((await bob.textContent('#touch-tutorial')) ?? '', /orbit/i, 'touch tutorial explains camera orbit');
+    await bob.click('#touch-tutorial-close');
+    await bob.waitForFunction(() => document.getElementById('touch-tutorial')?.classList.contains('hidden'), null, { timeout: 2000 });
+    assert.equal(await bob.evaluate(() => localStorage.getItem('mpc-touch-tutorial-seen')), '1', 'tutorial dismissal is saved');
+
+    // Settings modal: sensitivity, invert, left-handed, HUD size, graphics quality.
+    await bob.click('#settings-btn');
+    await waitDebug(bob, (d) => d.settingsOpen, 2000);
+    assert.equal(await bob.isVisible('#settings-overlay'), true);
+    await bob.evaluate(() => {
+      const el = document.getElementById('set-sensitivity') as HTMLInputElement;
+      el.value = '1.5';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await bob.click('#set-invert');
+    await bob.click('#set-lefty');
+    await bob.selectOption('#set-hudscale', '0.85');
+    await bob.selectOption('#set-quality', 'low');
+    const bSettings = await waitDebug(
+      bob,
+      (d) =>
+        d.settingsOpen &&
+        Math.abs(d.settings.sensitivity - 1.5) < 0.01 &&
+        d.settings.invertY &&
+        d.settings.leftHanded &&
+        Math.abs(d.settings.hudScale - 0.85) < 0.01 &&
+        d.settings.quality === 'low' &&
+        d.outlinesVisible === false,
+      3000,
+    );
+    assert.equal(bSettings.sensitivity, 1.5, 'look sensitivity updates live');
+    assert.equal(await bob.evaluate(() => document.getElementById('app')?.classList.contains('left-handed')), true);
+    assert.equal(await bob.evaluate(() => localStorage.getItem('mpc-set-quality')), 'low');
+    await bob.selectOption('#set-quality', 'auto');
+    await waitDebug(bob, (d) => d.settings.quality === 'auto' && d.outlinesVisible === true, 3000);
+    await bob.evaluate(() => {
+      const el = document.getElementById('set-sensitivity') as HTMLInputElement;
+      el.value = '1';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await bob.click('#set-invert');
+    await bob.click('#set-lefty');
+    await bob.selectOption('#set-hudscale', '1');
+    await bob.click('#settings-close-btn');
+    const bSettingsClosed = await waitDebug(
+      bob,
+      (d) => !d.settingsOpen && !d.settings.leftHanded && !d.settings.invertY && !d.touchControlsHidden,
+      2500,
+    );
+    assert.equal(bSettingsClosed.touchControlsHidden, false, 'touch controls return after closing settings');
+
     const mobileLayout = await bob.evaluate(() => {
       const left = document.getElementById('left-stack')!.getBoundingClientRect();
       const right = document.getElementById('right-stack')!.getBoundingClientRect();
@@ -947,12 +1062,13 @@ async function run(): Promise<void> {
     await waitDebug(bob, (d) => d.cameraMode === 'chase', 3000);
     assert.equal(await bob.textContent('#camera-cycle-label'), 'CHASE');
     await bob.click('[data-panel-toggle="alert"]');
+    await waitDebug(bob, (d) => !d.hudPanels.alert, 2000);
+    assert.equal(await bob.isVisible('#alert-body'), true, 'touch expands an individual HUD card');
+    await bob.click('[data-panel-toggle="alert"]');
     const bCollapsed = await waitDebug(bob, (d) => d.hudPanels.alert, 2000);
     assert.equal(bCollapsed.hudPanels.alert, true);
     assert.equal(await bob.isVisible('#alert-body'), false, 'touch collapses an individual HUD card');
     assert.equal(await bob.isVisible('#alert-mini-text'), true, 'touch keeps the compact alert summary');
-    await bob.click('[data-panel-toggle="alert"]');
-    await waitDebug(bob, (d) => !d.hudPanels.alert, 2000);
     await bob.click('#hud-toggle-btn');
     const bMinimal = await waitDebug(bob, (d) => d.hudMinimal, 2000);
     assert.equal(bMinimal.hudMinimal, true);
@@ -964,6 +1080,180 @@ async function run(): Promise<void> {
     await waitDebug(bob, (d) => !d.hudMinimal, 2000);
     assert.equal(await bob.isVisible('#minimap'), true, 'minimap returns after restoring the HUD');
 
+    // Right-side look drag orbits yaw + pitch without moving the agent.
+    const beforeOrbit = await waitDebug(bob, (d) => !!d.self, 1500);
+    await bob.evaluate(() => {
+      const zone = document.getElementById('look-zone')!;
+      const rect = zone.getBoundingClientRect();
+      const x = rect.left + rect.width * 0.5;
+      const y = rect.top + rect.height * 0.5;
+      zone.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          pointerId: 91,
+          pointerType: 'touch',
+          isPrimary: true,
+          bubbles: true,
+          cancelable: true,
+          clientX: x,
+          clientY: y,
+          buttons: 1,
+        }),
+      );
+      for (let i = 1; i <= 6; i++) {
+        zone.dispatchEvent(
+          new PointerEvent('pointermove', {
+            pointerId: 91,
+            pointerType: 'touch',
+            isPrimary: true,
+            bubbles: true,
+            cancelable: true,
+            clientX: x + i * 12,
+            clientY: y - i * 4,
+            buttons: 1,
+          }),
+        );
+      }
+      zone.dispatchEvent(
+        new PointerEvent('pointerup', {
+          pointerId: 91,
+          pointerType: 'touch',
+          isPrimary: true,
+          bubbles: true,
+          cancelable: true,
+          clientX: x + 72,
+          clientY: y - 24,
+          buttons: 0,
+        }),
+      );
+    });
+    const orbited = await waitDebug(bob, (d) => d.camYaw < beforeOrbit.camYaw - 0.15 && d.cameraPitch > 25, 3000);
+    assert.ok(orbited.camYaw < beforeOrbit.camYaw - 0.15, 'dragging right orbits the camera right');
+    assert.ok(orbited.cameraPitch > 25, `dragging up raises the camera pitch: ${orbited.cameraPitch}`);
+    assert.ok(
+      Math.hypot(orbited.self!.x - beforeOrbit.self!.x, orbited.self!.z - beforeOrbit.self!.z) < 0.08,
+      'orbiting does not move the agent',
+    );
+
+    // Pinch zoom changes camera distance.
+    await bob.evaluate(() => {
+      const zone = document.getElementById('look-zone')!;
+      const rect = zone.getBoundingClientRect();
+      const cx = rect.left + rect.width * 0.5;
+      const cy = rect.top + rect.height * 0.5;
+      const seq: Array<[string, number, number, number, number]> = [
+        ['pointerdown', 92, cx - 30, cy, 1],
+        ['pointerdown', 93, cx + 30, cy, 1],
+        ['pointermove', 92, cx - 60, cy, 1],
+        ['pointermove', 93, cx + 60, cy, 1],
+        ['pointerup', 92, cx - 60, cy, 0],
+        ['pointerup', 93, cx + 60, cy, 0],
+      ];
+      for (const [type, id, x, y, buttons] of seq) {
+        zone.dispatchEvent(
+          new PointerEvent(type, {
+            pointerId: id,
+            pointerType: 'touch',
+            isPrimary: id === 92,
+            bubbles: true,
+            cancelable: true,
+            clientX: x,
+            clientY: y,
+            buttons,
+          }),
+        );
+      }
+    });
+    const pinched = await waitDebug(bob, (d) => d.cameraZoom < 0.8, 3000);
+    assert.ok(pinched.cameraZoom < 0.8, `pinch out zooms the camera in: zoom=${pinched.cameraZoom}`);
+
+    // Double-tap the look area recenters behind the agent with default pitch + zoom.
+    await bob.evaluate(() => {
+      const zone = document.getElementById('look-zone')!;
+      const rect = zone.getBoundingClientRect();
+      const x = rect.left + rect.width * 0.5;
+      const y = rect.top + rect.height * 0.5;
+      const seq: Array<[string, number, number]> = [
+        ['pointerdown', 94, 1],
+        ['pointerup', 94, 0],
+        ['pointerdown', 95, 1],
+        ['pointerup', 95, 0],
+      ];
+      for (const [type, id, buttons] of seq) {
+        zone.dispatchEvent(
+          new PointerEvent(type, {
+            pointerId: id,
+            pointerType: 'touch',
+            isPrimary: true,
+            bubbles: true,
+            cancelable: true,
+            clientX: x,
+            clientY: y,
+            buttons,
+          }),
+        );
+      }
+    });
+    const recentered = await waitDebug(
+      bob,
+      (d) => Math.abs(d.camYaw - Math.PI) < 0.12 && d.cameraPitch > 23 && d.cameraPitch < 25 && d.cameraZoom > 0.97,
+      3000,
+    );
+    assert.ok(Math.abs(recentered.camYaw - Math.PI) < 0.12, 'double-tap recenters the camera behind the agent');
+
+    // Tiny joystick jitter inside the deadzone does not move the agent.
+    const beforeJitter = await waitDebug(bob, (d) => !!d.self, 1500);
+    await bob.evaluate(() => {
+      const zone = document.getElementById('joystick-zone')!;
+      const base = document.getElementById('joystick-base')!.getBoundingClientRect();
+      const cx = base.x + base.width / 2;
+      const cy = base.y + base.height / 2;
+      zone.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          pointerId: 88,
+          pointerType: 'touch',
+          isPrimary: true,
+          bubbles: true,
+          cancelable: true,
+          clientX: cx,
+          clientY: cy,
+          buttons: 1,
+        }),
+      );
+      zone.dispatchEvent(
+        new PointerEvent('pointermove', {
+          pointerId: 88,
+          pointerType: 'touch',
+          isPrimary: true,
+          bubbles: true,
+          cancelable: true,
+          clientX: cx + 3,
+          clientY: cy + 2,
+          buttons: 1,
+        }),
+      );
+    });
+    await bob.waitForTimeout(350);
+    const jitterState = await waitDebug(bob, (d) => !!d.self, 1500);
+    await bob.evaluate(() => {
+      const zone = document.getElementById('joystick-zone')!;
+      zone.dispatchEvent(
+        new PointerEvent('pointerup', {
+          pointerId: 88,
+          pointerType: 'touch',
+          isPrimary: true,
+          bubbles: true,
+          cancelable: true,
+          clientX: 0,
+          clientY: 0,
+          buttons: 0,
+        }),
+      );
+    });
+    assert.ok(
+      Math.hypot(jitterState.self!.x - beforeJitter.self!.x, jitterState.self!.z - beforeJitter.self!.z) < 0.1,
+      'joystick deadzone ignores tiny thumb jitter',
+    );
+
     const aWithBob = await waitDebug(alice, (d) => d.players.length === 2, 8000);
     assert.deepEqual(aWithBob.players.map((p) => p.name).sort(), ['Alice', 'Bob']);
     assert.deepEqual(bJoined.players.map((p) => p.name).sort(), ['Alice', 'Bob']);
@@ -973,6 +1263,20 @@ async function run(): Promise<void> {
     assert.notEqual(aWithBob.contract.targetId, bJoined.contract.targetId, 'each agent gets a unique target');
     assert.ok(Math.hypot(aWithBob.self!.x - bJoined.self!.x, aWithBob.self!.z - bJoined.self!.z) > 0.5, 'agents spawn apart in the shared lobby');
     console.log(`[e2e] Bob joined on mobile touch as peaches; shared room has ${aWithBob.players.length} agents`);
+    // Keep Bob's mark away from the badge kiosk so the kiosk tap is deterministic (some lobby routes pass the kiosk).
+    {
+      const simRoom = server.rooms.get('E2E-LAB') as unknown as {
+        time: number;
+        npcs: Map<string, { area: string; x: number; z: number; home: { x: number; z: number }; path: unknown[]; waitUntil: number }>;
+      };
+      const bobTarget = bJoined.contract?.targetId ? simRoom.npcs.get(bJoined.contract.targetId) : undefined;
+      if (bobTarget && bobTarget.area === 'ground' && Math.hypot(bobTarget.x - KIOSK_POS.x, bobTarget.z - KIOSK_POS.z) < 6) {
+        bobTarget.x = bobTarget.home.x;
+        bobTarget.z = bobTarget.home.z;
+        bobTarget.path.length = 0;
+        bobTarget.waitUntil = simRoom.time + 600_000;
+      }
+    }
 
     // ------------------------------------------- Bob mobile joystick + ID flow
     const bobStart = bJoined.self!;

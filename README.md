@@ -1,10 +1,12 @@
 # MPC: Hostile Takeover
 
-A cartoon 3D multiplayer office-stealth game for the browser — built for **desktop and mobile in the same shared room**. Pick an operative with a grudge, choose from **five escalating missions**, print a contractor ID to get past the lobby turnstile, then hunt your assigned target across **five floors and the surrounding grounds** (or crack a cold case from clues hidden around the building and the back lot). Stay off security's detection meter, explore the higher-tech and penthouse floors, walk out the front doors to explore the plaza and rear service lane, and ride the lobby elevator out with the payout. The camera offers **four views** — Chase, Close, High and Top-Down — so you can pick what feels comfortable, the HUD cards collapse individually or all at once for more play space, and touch controls are **multi-touch** (move with the joystick while tapping buttons).
+A cartoon 3D multiplayer office-stealth game for the browser — built for **desktop and mobile in the same shared room**. Pick an operative with a grudge, choose from **five escalating missions**, print a contractor ID to get past the lobby turnstile, then hunt your assigned target across **five floors and the surrounding grounds** (or crack a cold case from clues hidden around the building and the back lot). Stay off security's detection meter, explore the higher-tech and penthouse floors, walk out the front doors to explore the plaza and rear service lane, and ride the lobby elevator out with the payout. The camera offers **four views** — Chase, Close, High and Top-Down — plus a free-orbit touch camera (drag to orbit, pinch to zoom, double-tap/🎯 or `R` to recenter), the HUD cards collapse individually or all at once for more play space (touch starts compact), and touch controls are **multi-touch** (move with the joystick while tapping buttons) with an optional left-handed layout.
 
 Getting caught is now a full mission consequence. Early catches **restart the mission from the very beginning at the lobby, before you get an ID**, and every mission gives you a limited number of tries. On the last try security calls **911**, the mission fails, and Big Tony marches you to **Holding Cell B-2**. Hide your burner during lockup, then pick your way out: **steal Big Tony’s keys while he sleeps behind the bars** and unlock the cell, bribe him `$5,000` while he is awake, call a fixer with a hidden burner, or crawl the always-available duct — then take a new mission from the board.
 
 The office is a battlefield. Mind the carpet.
+
+> **Where the project stands:** see [`STATUS.md`](./STATUS.md) for the verified source of truth — current capabilities, check results, known limitations, and next steps.
 
 ## Play it
 
@@ -65,7 +67,7 @@ Their story is on the menu and in your in-game **Dossier** (`I` or the 📁 butt
 
 | Input | Action |
 | --- | --- |
-| `W A S D` / arrow keys | Move relative to the view — the third-person camera swings behind your travel direction; the movement basis stays locked for as long as you hold the key |
+| `W A S D` / arrow keys | Move relative to the camera view — the camera keeps its orbit yaw while you move (enable Auto-follow in Settings to have it trail behind movement) |
 | `Shift` (hold) | Crouch: move quietly, shrink guard sight range, **vanish behind low cover** (desks, tables, sofas, plants) |
 | `Space` (hold) | Sprint: faster, but guards hear you through walls within ~6m |
 | `E` | Context action: print ID / scan turnstile / ride elevator / read clue / eliminate target / extract · cell: crawl through the duct (also `1`) · during a Big Tony stare-down: ACT NATURAL |
@@ -78,16 +80,20 @@ Their story is on the menu and in your in-game **Dossier** (`I` or the 📁 butt
 | `M` | Open/close the Mission Board |
 | `I` | Open/close the Dossier (agent backstory + target file) |
 | `C` | Cycle camera view: Chase → Close → High → Top-Down |
+| `R` | Recenter the camera behind your operative (default pitch + zoom) |
 | `H` | Hide/show all side HUD panels for more play space (top strip + prompts stay) |
-| `Esc` | Close the Mission Board or Dossier |
-| Mouse wheel | Zoom the camera (0.83×–1.35×) |
+| `Esc` | Close the Mission Board, Dossier, or Settings |
+| Mouse wheel | Zoom the camera (0.6×–1.6× distance) |
+| `⚙` / Settings | Look sensitivity, invert Y, auto-follow camera, left-handed controls, HUD size, graphics quality |
 
 **Phone / tablet (touch)**
 
-- **Left thumb:** drag anywhere in the bottom-left joystick zone — the stick floats to your thumb. The camera pulls back automatically on tall portrait screens and follows behind your operative just like desktop.
-- **True multi-touch:** keep the joystick held with one thumb while tapping `CROUCH`, `SPRINT`, the context `E` button, the Dossier, or jail pattern/prompt buttons with another finger — the joystick stays active the whole time.
-- **Right thumb:** `CROUCH` and `SPRINT` toggles plus the big context button (`PRINT ID`, `SCAN ID`, `RIDE` elevators, `CLUE`, `HIT`, `EXTRACT`; it shows `LOCKED` at the elevator bank before you scan in). Burner hiding lives in the lockup panel with four arrow buttons; the HUD phone chip is status-only. In the cell, touch buttons cover stealing keys while Big Tony sleeps, unlocking with the key, bribe, fixer call, duct, ACT NATURAL, and give up.
-- **Camera & HUD buttons:** tap `📷` in the top strip to cycle camera views, tap the `▾` corner buttons on HUD cards to collapse just that card, or tap the top-strip HUD button to hide every side panel while keeping the top strip, prompts, and touch controls.
+- **Left thumb (movement):** drag anywhere in the left joystick zone — the stick floats to your thumb. Input has a small deadzone and response curve so tiny jitter does not twitch movement, and stick direction always matches the current camera view. Turn on **Left-handed controls** in Settings to mirror the layout.
+- **Right thumb (camera):** drag on the right side of the screen to orbit the camera around your operative; pinch with two fingers to zoom; double-tap the right side or tap the 🎯 button to recenter behind your operative. Movement is always relative to what you see.
+- **True multi-touch:** keep the joystick held with one thumb while orbiting or tapping `CROUCH`, `SPRINT`, the context `E` button, the Dossier, or jail pattern/prompt buttons with another finger — the joystick stays active the whole time.
+- **Action buttons:** `CROUCH`, `SPRINT`, `🎯` recenter, and the big context button (`PRINT ID`, `SCAN ID`, `RIDE` elevators, `CLUE`, `HIT`, `EXTRACT`; it shows `LOCKED` at the elevator bank before you scan in). Burner hiding lives in the lockup panel with four arrow buttons; the HUD phone chip is status-only. In the cell, touch buttons cover stealing keys while Big Tony sleeps, unlocking with the key, bribe, fixer call, duct, ACT NATURAL, and give up.
+- **Camera & HUD buttons:** tap `📷` in the top strip to cycle camera views, tap `▾` on HUD cards to expand/collapse that card, or tap the top-strip HUD button to hide every side panel while keeping the top strip, prompts, and touch controls. Touch layouts start with the objective/security/cash cards collapsed to summary pills and the minimap visible; off-screen arrows point to the target, clues, idle/patrol guards, and extraction.
+- **First-run touch tutorial** explains movement + camera controls and can be dismissed; `⚙` opens Settings (sensitivity, invert Y, auto-follow, left-handed layout, HUD size, graphics quality).
 - Menus, agent picker, Mission Board, Dossier, result card, and the jail panel (including the arrow pad, sleep mood, and **ACT NATURAL** prompt) are all touch-sized and responsive; the minimap stays visible in a compact corner card.
 - **Desktop and mobile players use the same room code and the same server room/lobby.** There is no separate mobile mode or server.
 
@@ -100,9 +106,9 @@ Pick a camera before clocking in from the **CAMERA VIEW** row on the main menu, 
 - **HIGH** — raised, wider angle over desks and walls for spotting guards and targets sooner.
 - **TOP-DOWN** — overhead tactical view of the room around you.
 
-The camera still turns behind your operative, keeps movement camera-relative, and wheel zoom works in every view. The basement holding cell keeps its dedicated framing.
+The camera is a free-orbit follow rig: its yaw stays where you put it while you move, and movement is always camera-relative. Touch players orbit by dragging the right side and zoom by pinching; desktop players zoom with the mouse wheel and can recenter with `R`. Portrait phones keep a usable horizontal field of view (instead of a very narrow vertical-FOV view), and the camera pulls in when walls or tall props would block the view. `⚙` Settings exposes look sensitivity, invert Y, optional slow auto-follow, left-handed touch layout, HUD size, and graphics quality (Auto adapts resolution/outlines to frame rate; Low drops ink outlines and renders at a lower resolution scale). The basement holding cell keeps its dedicated framing.
 
-For more screen real estate, each HUD card (`objective`, `security`, `cash`, `minimap`) has a small `▾` toggle in its corner: collapsing a card turns it into a compact summary pill so key info stays visible. The top-strip **HIDE HUD** button (or `H`) hides the side stacks, minimap, feed, and desktop controls strip completely — the top strip, interact prompt, alerts, and touch controls remain so you can restore it with one tap or `H`. Panel and hide-HUD preferences are saved between sessions too.
+For more screen real estate, each HUD card (`objective`, `security`, `cash`, `minimap`) has a small `▾` toggle in its corner: collapsing a card turns it into a compact summary pill so key info stays visible. On touch devices the objective, security, and cash cards start collapsed and the minimap stays visible. The top-strip **HIDE HUD** button (or `H`) hides the side stacks, minimap, feed, and desktop controls strip completely — the top strip, interact prompt, alerts, off-screen indicators, and touch controls remain so you can restore it with one tap or `H`. Panel and hide-HUD preferences are saved between sessions too, and Settings → HUD size scales the HUD cards.
 
 ### Five missions on the board
 
@@ -194,12 +200,12 @@ Synergy Dynamics HQ now spans **five floors plus the surrounding grounds** with 
 - **Floor detail pass** — every floor now has its own rugs and decals, motivational posters, wall clocks, fire extinguishers, hanging corridor lamps, floor signs, cabinet toppers, and table props (binders and desk fans on Floors 2–3, hologram emitters on Floor 4, champagne buckets on Floor 5).
 - **Basement holding area** — a separate cartoon diorama far below/away from the office building: cells with bars, a hinged door with padlock, cot, toilet, high barred window, duct and pipes, Big Tony's security desk with CRT/donuts/chair, and stairs signposted back to the office.
 
-The basement is only rendered for the jailed player; other agents never see a jailed player's puppet or minimap dot. The scene is cel-shaded with four-band toon ramps, inverted-hull ink outlines, hard drop shadows (disabled automatically on touch/software rendering for performance), chunky decals, motivational posters, and synthesized WebAudio music/SFX (no external art or audio assets).
+The basement is only rendered for the jailed player; other agents never see a jailed player's puppet or minimap dot. The scene is cel-shaded with four-band toon ramps, inverted-hull ink outlines, hard drop shadows (disabled automatically on touch/software rendering for performance), chunky decals, motivational posters, and synthesized WebAudio music/SFX (no external art or audio assets). Static furniture and architectural meshes are merged per material (including their ink outlines), worlds are built lazily per floor, and an adaptive quality governor lowers render resolution and then suppresses outlines if frame rate stays low; Settings can also force High or Low quality.
 
 ## Multiplayer and networking
 
 - **Server authoritative**: `server/room.ts` runs a 30 Hz simulation and broadcasts targeted snapshots at 15 Hz. It owns movement, the ID gate, mission progression and sequential unlocks, per-mission tries and catch resets, 911 failure, contracts, mystery clue generation, guard AI (with mission sight/chase scaling), detection, catches, jail timers/escape progress, Big Tony’s sleep cycle and key steal, lockup phone-hiding pattern, bribe, duct and fixer routes, suspicion checks/shakedowns, scaled payouts, and target assignment.
-- **Client prediction**: the client uses the same shared collision map (`shared/map.ts`, including the lobby gate clamp and `movePlayer`) and constants to move immediately on input, sends input at 20 Hz, and soft-reconciles against snapshots.
+- **Client prediction**: the client uses the same shared collision map (`shared/map.ts`, including the lobby gate clamp and `movePlayer`) and constants to move immediately on input, sends input at 20 Hz, covers real wall-clock frame time in collision substeps on slow devices, and soft-reconciles against snapshots with a teleport threshold for genuine respawns/area changes.
 - **Desktop + mobile together**: both render paths talk to the same WebSocket room server. Touch detection only changes input and rendering quality/camera framing; game state is identical. Rooms are created on demand by code, capped at 8 agents, and deleted when empty.
 - **Protocol**: small JSON messages over WebSocket (`shared/protocol.ts`). Player names, room codes, and agent ids are sanitized; input and message size limits are enforced server-side.
 - **Security model for a party game**: the server validates actions (target ownership, ranges, clue pickup, check-in, jail routes, extraction zone) and ignores client positions. It does not prevent someone from writing a custom client that lies about its input.
@@ -220,10 +226,11 @@ server/
   app.ts                  HTTP + WebSocket hub, static serving, /healthz
   index.ts                CLI entrypoint (PORT, NODE_ENV=production)
 src/
-  main.ts                 network, prediction, input, touch joystick, HUD, menus, labels
+  main.ts                 network, prediction, input, touch joystick + orbit camera, HUD, settings, menus, labels
   style.css               toon UI system, collapsible HUD, phone/landscape responsive rules, jail/dossier UI
   game/
-    scene.ts              renderer, lights, per-area worlds, four camera presets, basement mode, low-power tier
+    scene.ts              renderer, lights, lazy per-area worlds, free-orbit camera rig, quality tiers, basement mode
+    indicators.ts         off-screen edge arrows for target, clues, guards, and extraction
     world.ts              builders for ground floor + exterior grounds and all four upper floors
     basement.ts           Holding Cell B-2 diorama: bars, hinged door, vent/duct, security nook
     characters.ts         procedural rigs (agent-specific looks) for agents, NPCs, security
@@ -248,7 +255,7 @@ npm run build          # strict TypeScript + Vite production build
 npm run test:e2e       # needs a prior build and Chromium; uses playwright-core
 ```
 
-`test:e2e` launches headless Chromium (`/usr/bin/chromium` by default; set `CHROMIUM_PATH` to override), loads the built client, verifies the WebGL menu, backstory picker and four camera options, joins as a desktop agent and a mobile-touch agent in the same room, checks the chase camera starts behind the agent and swings behind movement, cycles Close/High/Top-Down views on desktop and touch, collapses HUD cards and verifies hide-HUD mode leaves the top strip and controls usable, verifies the mobile HUD doesn't overlap and true multi-touch lets a second finger toggle `SPRINT` mid-joystick without stopping movement, drives both players through the badge kiosk and ID turnstile, verifies movement sync in both directions, rides the elevator to Floors 2, 4, and 5 and back, walks out the front doors onto the plaza, checks the back service lane renders, opens the Dossier on both viewports, opens the Mission Board (`M`) and verifies five missions with four locked at the start, forces an early catch to verify the lobby/no-ID reset, then forces a last-try catch to verify 911 failure, lockup phone hiding, Big Tony falling asleep, stealing keys through the bars, the key-unlock `ACT NATURAL` check, the mobile phone escape, the deferred failed-result overlay, the mission board replay, and the mobile layout; it fails on any console/page error. Headless software WebGL is slow, so timed jail steps stretch server windows where needed and react on server state.
+`test:e2e` launches headless Chromium (`/usr/bin/chromium` by default; set `CHROMIUM_PATH` to override), loads the built client, verifies the WebGL menu, backstory picker and four camera options, checks static batching keeps menu draw calls in a mobile-friendly budget, joins as a desktop agent and a mobile-touch agent in the same room, checks the chase camera starts behind the agent, holds its orbit yaw while moving, zooms with the wheel, and recenters with `R`, cycles Close/High/Top-Down views on desktop and touch, collapses/expands HUD cards and verifies hide-HUD mode leaves the top strip and controls usable, verifies the mobile HUD starts compact without overlap, the first-run touch tutorial, the Settings modal (sensitivity, invert, left-handed, HUD size, low quality outlines), right-side orbit drag, pinch zoom, double-tap recenter, joystick deadzone, off-screen indicators, and true multi-touch lets a second finger toggle `SPRINT` mid-joystick without stopping movement, drives both players through the badge kiosk and ID turnstile, verifies movement sync in both directions, rides the elevator to Floors 2, 4, and 5 and back, walks out the front doors onto the plaza, checks the back service lane renders, opens the Dossier on both viewports, opens the Mission Board (`M`) and verifies five missions with four locked at the start, forces an early catch to verify the lobby/no-ID reset, then forces a last-try catch to verify 911 failure, lockup phone hiding, Big Tony falling asleep, stealing keys through the bars, the key-unlock `ACT NATURAL` check, the mobile phone escape, the deferred failed-result overlay, the mission board replay, and the mobile layout; it fails on any console/page error. Headless software WebGL is slow, so timed jail steps stretch server windows where needed and react on server state.
 
 ## Known scope and next steps
 
@@ -258,6 +265,6 @@ This is a complete, polished vertical slice for a five-floor office, surrounding
 - Progression, leaderboards, and daily contracts.
 - More gadgets (distractions, disguises, smoke, hidden spots, a proper take-down animation).
 - Smarter guard pathing and coordinated alerts between guards.
-- Real-device performance and battery profiling on low-end phones; the office is intentionally dense with outlined meshes, so merging static furniture geometry and sharing outlines is the first performance pass if real phones struggle.
+- Real-device performance and battery profiling on low-end phones (static geometry/outlines are already batched, worlds load lazily, and adaptive resolution/outline quality is in place, but it has only been exercised under headless software WebGL).
 - Automated visual regression/screenshots on real GPUs; gameplay/layout is covered functionally, not pixel-tested.
 - Matchmaking with public rooms, reconnect/resume inside an active contract, moderation/reporting, and rate limits if exposed to the open internet.

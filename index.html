@@ -18,6 +18,7 @@
       <canvas id="game-canvas" aria-label="MPC Hostile Takeover 3D game view"></canvas>
       <div id="danger-vignette" aria-hidden="true"></div>
       <div id="labels" aria-hidden="true"></div>
+      <div id="edge-indicators" aria-hidden="true"></div>
 
       <!-- ============================== IN-GAME HUD ============================== -->
       <div id="hud" class="hidden">
@@ -27,6 +28,10 @@
             <div class="panel-summary">
               <span id="objective-mini-badge" class="summary-pill">TARGET</span>
               <span id="objective-mini-text" class="summary-text">—</span>
+            </div>
+            <div class="objective-head-tools">
+              <button id="mission-btn" class="mini-link" type="button">🎯 MISSIONS <kbd>M</kbd></button>
+              <button id="dossier-btn" class="mini-link" type="button">📁 DOSSIER <kbd>I</kbd></button>
             </div>
             <div id="objective-body" class="panel-body">
               <div class="card-kicker"><span class="live-dot"></span><span id="objective-kicker">ACTIVE CONTRACT</span></div>
@@ -47,10 +52,6 @@
                 <span class="phone-ico" aria-hidden="true">📱</span>
                 <span id="phone-status" class="phone-status">Burner ready. If caught, hide it during lockup.</span>
                 <button id="phone-btn" class="phone-btn" type="button" disabled>ON YOU</button>
-              </div>
-              <div class="objective-head-tools">
-                <button id="mission-btn" class="mini-link" type="button">🎯 MISSIONS <kbd>M</kbd></button>
-                <button id="dossier-btn" class="mini-link" type="button">📁 DOSSIER <kbd>I</kbd></button>
               </div>
               <button id="sign-next-btn" class="mini-cta hidden" type="button">MISSION BOARD</button>
             </div>
@@ -93,6 +94,7 @@
           <button id="camera-cycle-btn" class="icon-btn camera-btn" type="button" title="Camera view: Chase (C)" aria-label="Camera view Chase — switch camera view">
             <span aria-hidden="true">📷</span> <span id="camera-cycle-label">CHASE</span>
           </button>
+          <button id="settings-btn" class="icon-btn settings-btn" type="button" title="Settings" aria-label="Open settings">⚙</button>
           <button id="hud-toggle-btn" class="icon-btn hud-toggle-btn" type="button" title="Collapse HUD panels (H)" aria-label="Collapse HUD panels" aria-pressed="false">
             <span id="hud-toggle-text">HIDE HUD</span><span id="hud-toggle-icon" class="hud-toggle-icon" aria-hidden="true">▾</span>
           </button>
@@ -142,6 +144,7 @@
 
       <!-- ============================== TOUCH CONTROLS ============================== -->
       <div id="touch-controls" class="hidden" aria-hidden="true">
+        <div id="look-zone" aria-hidden="true"></div>
         <div id="joystick-zone">
           <div id="joystick-base"><div id="joystick-knob"></div></div>
         </div>
@@ -149,12 +152,20 @@
           <div class="touch-small-row">
             <button id="touch-crouch-btn" class="touch-btn small" type="button" aria-label="Toggle crouch">CROUCH</button>
             <button id="touch-sprint-btn" class="touch-btn small" type="button" aria-label="Toggle sprint">SPRINT</button>
+            <button id="touch-recenter-btn" class="touch-btn small recenter" type="button" aria-label="Recenter camera" title="Recenter camera">🎯</button>
           </div>
           <button id="touch-action-btn" class="touch-btn action" type="button" aria-label="Primary action">
             <span id="touch-action-label">E</span>
             <small id="touch-action-sub">INTERACT</small>
           </button>
         </div>
+      </div>
+
+      <!-- ============================== TOUCH TUTORIAL ============================== -->
+      <div id="touch-tutorial" class="hidden" role="note" aria-label="Touch controls tutorial">
+        <b>TOUCH CONTROLS</b>
+        <span>Left thumb: move. Drag the right side: orbit the camera. Pinch: zoom. Double-tap the right side or tap 🎯 to recenter.</span>
+        <button id="touch-tutorial-close" type="button">GOT IT</button>
       </div>
 
       <!-- ============================== JAIL OVERLAY ============================== -->
@@ -312,6 +323,51 @@
         </div>
       </div>
 
+      <!-- ============================== SETTINGS ============================== -->
+      <div id="settings-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <div class="settings-card">
+          <button id="settings-close-btn" class="dossier-close" type="button" aria-label="Close settings">✕</button>
+          <div class="dossier-kicker">SYNERGY DYNAMICS · OPTIONS</div>
+          <h2 id="settings-title" class="settings-title">SETTINGS</h2>
+          <div class="settings-list">
+            <label class="settings-row" for="set-sensitivity">
+              <span class="settings-copy"><b>Look sensitivity</b><small>Touch camera drag speed</small></span>
+              <input id="set-sensitivity" type="range" min="0.4" max="2" step="0.05" value="1" />
+              <output id="set-sensitivity-val" for="set-sensitivity">1.0×</output>
+            </label>
+            <label class="settings-row" for="set-invert">
+              <span class="settings-copy"><b>Invert vertical look</b><small>Flips drag up / down on touch</small></span>
+              <input id="set-invert" type="checkbox" />
+            </label>
+            <label class="settings-row" for="set-follow">
+              <span class="settings-copy"><b>Auto-follow camera</b><small>Slowly swing behind movement when not steering the view</small></span>
+              <input id="set-follow" type="checkbox" />
+            </label>
+            <label class="settings-row" for="set-lefty">
+              <span class="settings-copy"><b>Left-handed controls</b><small>Mirror stick, look area, and action buttons</small></span>
+              <input id="set-lefty" type="checkbox" />
+            </label>
+            <label class="settings-row" for="set-hudscale">
+              <span class="settings-copy"><b>HUD size</b><small>Scale in-game HUD cards</small></span>
+              <select id="set-hudscale">
+                <option value="0.85">Compact</option>
+                <option value="1">Normal</option>
+                <option value="1.15">Large</option>
+              </select>
+            </label>
+            <label class="settings-row" for="set-quality">
+              <span class="settings-copy"><b>Graphics quality</b><small>Low drops ink outlines and resolution for slower phones</small></span>
+              <select id="set-quality">
+                <option value="auto">Auto (adaptive)</option>
+                <option value="high">High</option>
+                <option value="low">Low (faster)</option>
+              </select>
+            </label>
+          </div>
+          <p class="settings-foot">Changes save automatically. Touch: left stick moves, drag the right side to orbit, pinch to zoom, double-tap right side or tap 🎯 to recenter.</p>
+        </div>
+      </div>
+
       <!-- ============================== MAIN MENU ============================== -->
       <div id="menu" class="overlay">
         <div class="menu-panel">
@@ -376,7 +432,8 @@
 
           <div class="menu-foot">
             <button type="button" id="menu-mute-btn" class="sound-toggle">SOUND: ON</button>
-            <span>Keys: WASD move (camera-relative) · Shift crouch · Space sprint · E interact / duct · F steal keys / unlock · B bribe · Q burner · M missions · I dossier · C camera · H hide HUD<br />Phones: left stick + multi-touch buttons — same room, same building and grounds.</span>
+            <button type="button" id="menu-settings-btn" class="sound-toggle">SETTINGS</button>
+            <span>Keys: WASD move (camera-relative) · Shift crouch · Space sprint · E interact / duct · F steal keys / unlock · B bribe · Q burner · M missions · I dossier · C camera · R recenter · wheel zoom · H hide HUD<br />Phones: left stick to move · drag right side to orbit · pinch to zoom · double-tap right side to recenter (🎯) · multi-touch buttons.</span>
           </div>
         </div>
         <div class="menu-side-note">ALL EMPLOYEES MUST WASH HANDS<br />AND SIGN A NON-DISCLOSURE AGREEMENT</div>
