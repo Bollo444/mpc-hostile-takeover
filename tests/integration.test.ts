@@ -4,6 +4,7 @@ import { WebSocket } from 'ws';
 import { DETECTION, JAIL, type GuardState, type JailAction, type JailState } from '../shared/contracts';
 import {
   BACK_DOOR,
+  BREACH_ENTRIES,
   ESCAPE_POINT,
   EXTRACT_CENTER,
   FRONT_DOOR,
@@ -11,6 +12,7 @@ import {
   KIOSK_POS,
   LOBBY_GATE_Z,
   TILE,
+  TRAVEL_POINTS,
   charAt,
   findPath,
   isBlockingChar,
@@ -69,6 +71,9 @@ interface PlayerLike {
   notice: string | null;
   hasId: boolean;
   lobbyAccess: boolean;
+  breachWindowUsed: boolean;
+  breachVentUsed: boolean;
+  breachVentArea: AreaId | null;
   phoneStashed: boolean;
   phoneUsed: boolean;
   phoneTaken: boolean;
@@ -439,6 +444,59 @@ test('elevators: badge locked, travel between all five floors, blocked while cha
     true,
     'back staff door is locked',
   );
+  room.dispose();
+});
+
+test('exterior breach: loose windows and the service vent bypass the ID checkpoint', () => {
+  const room = new Room('BREACH', { autoTick: false });
+  const events: GameEvent[] = [];
+  const p = addFake(room, 'p1', 'Alice', events);
+  const window = BREACH_ENTRIES.find((entry) => entry.id === 'west-window')!;
+  assert.ok(window);
+  assert.equal(p.lobbyAccess, false);
+
+  // A loose window on the west side slips the agent inside without a badge.
+  p.x = window.approach.x;
+  p.z = window.approach.z;
+  room.handleMessage('p1', { type: 'action', kind: 'interact' });
+  assert.equal(p.area, 'ground');
+  assert.equal(p.lobbyAccess, false, 'window breach does not grant badge access');
+  assert.equal(p.breachWindowUsed, true);
+  assert.ok(Math.hypot(p.x - window.landing.x, p.z - window.landing.z) < 0.05);
+  assert.match(p.notice ?? '', /loose window/i);
+  assert.ok(events.some((event) => event.kind === 'breach' && event.method === 'window' && event.playerId === 'p1'));
+
+  // Vent: one crawl per attempt, landing on a random-feeling safe upper or ground floor interior.
+  const vent = BREACH_ENTRIES.find((entry) => entry.vent)!;
+  p.area = 'ground';
+  p.x = vent.approach.x;
+  p.z = vent.approach.z;
+  room.handleMessage('p1', { type: 'action', kind: 'interact' });
+  assert.equal(p.breachVentUsed, true);
+  assert.ok(p.breachVentArea);
+  assert.ok(p.area !== 'ground' || Math.hypot(p.x - vent.approach.x, p.z - vent.approach.z) > 1, 'vent moves the agent inside');
+  assert.equal(p.lobbyAccess, false, 'vent breach does not grant badge access');
+  assert.match(p.notice ?? '', /service vent/i);
+  assert.ok(events.some((event) => event.kind === 'breach' && event.method === 'vent' && event.playerId === 'p1'));
+
+  // After crawling the vent, service elevators accept the agent so an upper-floor landing is never a trap.
+  const liftDown = TRAVEL_POINTS.find((tp) => tp.area === 'floor2' && tp.destArea === 'ground')!;
+  p.area = liftDown.area;
+  p.x = liftDown.x;
+  p.z = liftDown.z;
+  room.handleMessage('p1', { type: 'action', kind: 'interact' });
+  assert.equal(p.area, 'ground', 'vent crawl unlocks elevator rides back to the lobby');
+
+  // The vent jams after one crawl; the exterior window path stays usable as a fallback.
+  p.area = 'ground';
+  p.x = vent.approach.x;
+  p.z = vent.approach.z;
+  room.handleMessage('p1', { type: 'action', kind: 'interact' });
+  assert.match(p.notice ?? '', /jammed/i);
+
+  // A new mission attempt resets breach flags.
+  p.missionId = 'badge-run';
+  room.handleMessage('p1', { type: 'action', kind: 'interact' });
   room.dispose();
 });
 

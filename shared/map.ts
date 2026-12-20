@@ -299,6 +299,96 @@ export const FRONT_DOOR = { x: 66, z: 71, outsideZ: 73.5 };
 /** Decorative locked staff door on the back of the building. */
 export const BACK_DOOR = { x: 66, z: 20 };
 
+export type BreachEntryId = 'west-window' | 'east-window' | 'north-vent';
+
+export interface BreachEntry {
+  id: BreachEntryId;
+  name: string;
+  label: string;
+  /** Exterior approach point; the agent stands here to climb or crawl in. */
+  approach: Vec2;
+  /** Interior landing point for a window breach. */
+  landing: Vec2;
+  landingYaw: number;
+  /** Interior landing area used by a vent; each breach picks a floor and safe landing point deterministically. */
+  vent?: boolean;
+}
+
+/**
+ * Unofficial ways into Synergy Dynamics HQ from the grounds. The badge checkpoint stays the
+ * front door, but wandering the perimeter reveals two loose windows and a service vent.
+ */
+export const BREACH_ENTRIES: readonly BreachEntry[] = [
+  {
+    id: 'west-window',
+    name: 'Loose Window',
+    label: 'Loose Window · West Gym',
+    approach: { x: 21.0, z: 29.0 },
+    landing: { x: 24.6, z: 30.6 },
+    landingYaw: Math.PI,
+  },
+  {
+    id: 'east-window',
+    name: 'Loose Window',
+    label: 'Loose Window · East Loading Bay',
+    approach: { x: 109.0, z: 32.6 },
+    landing: { x: 86.6, z: 28.6 },
+    landingYaw: Math.PI / 2,
+  },
+  {
+    id: 'north-vent',
+    name: 'Service Vent',
+    label: 'Service Vent · North Service Lane',
+    approach: { x: 68.0, z: 19.0 },
+    landing: { x: 0, z: 0 },
+    landingYaw: 0,
+    vent: true,
+  },
+];
+
+export const BREACH_RANGE = 2.6;
+
+/** Safe, walkable interior landings for the exterior vent. */
+export const VENT_LANDINGS: ReadonlyArray<{ area: AreaId; x: number; z: number; label: string }> = [
+  { area: 'ground', x: 27.0, z: 23.0, label: 'Ground Floor · Lobby' },
+  { area: 'floor2', x: 9.0, z: 3.0, label: 'Floor 2 · Legal & Finance' },
+  { area: 'floor3', x: 11.0, z: 3.0, label: 'Floor 3 · Executive & R&D' },
+  { area: 'floor4', x: 13.0, z: 3.0, label: 'Floor 4 · Cyber & Robotics' },
+  { area: 'floor5', x: 7.0, z: 3.0, label: 'Floor 5 · Sky Vault' },
+];
+
+function hashBreach(seed: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/** Deterministic vent landing for an agent's breach attempt: the same agent gets a random-feeling floor. */
+export function ventLandingFor(playerId: string, attempt = 0): { area: AreaId; x: number; z: number; label: string } {
+  const seed = hashBreach(`${playerId}:${attempt}:vent`);
+  return VENT_LANDINGS[seed % VENT_LANDINGS.length]!;
+}
+
+/** Nearest exterior breach point within reach on the ground floor. */
+export function breachEntryNear(area: AreaId, x: number, z: number, range = BREACH_RANGE): BreachEntry | null {
+  if (area !== 'ground') return null;
+  // Breach fixtures are exterior-only: standing through the wall inside the building must not trigger them.
+  if (!isExteriorCell('ground', Math.floor(x / TILE), Math.floor(z / TILE))) return null;
+  let best: BreachEntry | null = null;
+  let bestD = range;
+  for (const entry of BREACH_ENTRIES) {
+    const d = Math.hypot(entry.approach.x - x, entry.approach.z - z);
+    if (d <= bestD) {
+      bestD = d;
+      best = entry;
+    }
+  }
+  return best;
+}
+
 export interface TravelPoint {
   id: string;
   area: AreaId;

@@ -18,6 +18,7 @@ import {
 } from '../shared/contracts';
 import { pickClueSpots, zoneNameAtTile, type ClueSpot } from '../shared/clues';
 import {
+  BREACH_RANGE,
   ESCAPE_POINT,
   EXTRACT_CENTER,
   GATE_POS,
@@ -29,6 +30,7 @@ import {
   TRAVEL_POINTS,
   TRAVEL_RANGE,
   areaDef,
+  breachEntryNear,
   findPath,
   inExtractionZone,
   moveCircle,
@@ -36,8 +38,10 @@ import {
   tileToWorld,
   traceLine,
   travelPointNear,
+  ventLandingFor,
   worldToTile,
   type AreaId,
+  type BreachEntry,
   type Vec2,
 } from '../shared/map';
 import { MISSIONS, missionById, nextMission, type MissionDef } from '../shared/missions';
@@ -101,6 +105,10 @@ interface ServerPlayer {
   /** Entry checkpoint. */
   hasId: boolean;
   lobbyAccess: boolean;
+  /** Grounds shortcut entry state for this mission attempt. */
+  breachWindowUsed: boolean;
+  breachVentUsed: boolean;
+  breachVentArea: AreaId | null;
   /** Burner phone hidden during lockup, used to call a fixer from the holding cell. */
   phoneStashed: boolean;
   phoneUsed: boolean;
@@ -431,6 +439,9 @@ export class Room {
       missionAttempt: 1,
       hasId: false,
       lobbyAccess: false,
+      breachWindowUsed: false,
+      breachVentUsed: false,
+      breachVentArea: null,
       phoneStashed: false,
       phoneUsed: false,
       phoneTaken: false,
@@ -790,6 +801,9 @@ export class Room {
     player.inputAt = this.time;
     player.hasId = false;
     player.lobbyAccess = false;
+    player.breachWindowUsed = false;
+    player.breachVentUsed = false;
+    player.breachVentArea = null;
     player.failedTargetName = '';
     player.failedMissionName = '';
     player.failedSeconds = 0;
@@ -1610,6 +1624,9 @@ export class Room {
       player.yaw = Math.PI;
       player.hasId = false;
       player.lobbyAccess = false;
+      player.breachWindowUsed = false;
+      player.breachVentUsed = false;
+      player.breachVentArea = null;
       player.failedTargetName = '';
       player.failedMissionName = '';
       player.failedSeconds = 0;
@@ -1725,7 +1742,7 @@ export class Room {
     // --- Elevator portals (lobby bank up to Floors 2/3, upper foyers down/across).
     const portal = travelPointNear(player.area, player.x, player.z, TRAVEL_RANGE);
     if (portal) {
-      if (!player.lobbyAccess) {
+      if (!player.lobbyAccess && !player.breachVentUsed) {
         this.notice(player, 'The elevators need a valid badge. Print your ID at the lobby kiosk and scan in at the turnstile.');
         return;
       }
@@ -1735,6 +1752,15 @@ export class Room {
       }
       this.travelPlayer(player, portal.id);
       return;
+    }
+
+    // --- Unofficial grounds entries: loose windows and the service vent.
+    if (player.area === 'ground' && player.contractState === 'active') {
+      const breach = breachEntryNear(player.area, player.x, player.z, BREACH_RANGE);
+      if (breach) {
+        this.useBreachEntry(player, breach);
+        return;
+      }
     }
 
     // --- Ground-floor lobby entry checkpoint (badge kiosk + ID turnstile).
@@ -1853,6 +1879,69 @@ export class Room {
       if (g.state === 'chase' && g.chaseId === player.id) return true;
     }
     return false;
+  }
+
+  /** Climb through a loose window or crawl the exterior vent into the building. */
+  private useBreachEntry(player: ServerPlayer, entry: BreachEntry): void {
+    if (this.isPlayerChased(player)) {
+      this.notice(player, 'No time to climb in — lose security first!');
+      return;
+    }
+    if (entry.vent) {
+      if (player.breachVentUsed) {
+        this.notice(player, 'The service vent is jammed with loose grating. Try the loose windows on the west or east side, or the badge kiosk.');
+        return;
+      }
+      const landing = ventLandingFor(player.id, player.missionAttempt);
+      player.breachVentUsed = true;
+      player.breachVentArea = landing.area;
+      player.area = landing.area;
+      player.x = landing.x;
+      player.z = landing.z;
+      player.yaw = 0;
+      player.moving = false;
+      player.crouch = false;
+      player.sprint = false;
+      player.input = { ...ZERO_INPUT };
+      player.inputAt = this.time;
+      player.graceUntil = this.time + 2200;
+      this.clearGuardHeat(player.id);
+      this.notice(player, `You crawled through the service vent and dropped into ${landing.label}. Service elevators now accept you — ride down to the lobby to extract.`);
+      this.emit({
+        type: 'event',
+        kind: 'breach',
+        playerId: player.id,
+        name: player.name,
+        method: 'vent',
+        area: landing.area,
+        label: landing.label,
+        t: this.time,
+      });
+      return;
+    }
+    player.breachWindowUsed = true;
+    player.area = 'ground';
+    player.x = entry.landing.x;
+    player.z = entry.landing.z;
+    player.yaw = entry.landingYaw;
+    player.moving = false;
+    player.crouch = false;
+    player.sprint = false;
+    player.input = { ...ZERO_INPUT };
+    player.inputAt = this.time;
+    player.graceUntil = this.time + 2000;
+    this.clearGuardHeat(player.id);
+    this.notice(player, `You wriggled through ${entry.label} and slipped inside. You bypassed the badge checkpoint — stay out of sight.`);
+    this.emit({
+      type: 'event',
+      kind: 'breach',
+      playerId: player.id,
+      name: player.name,
+      method: 'window',
+      area: 'ground',
+      label: entry.label,
+      t: this.time,
+    });
   }
 
   private travelPlayer(player: ServerPlayer, pointId: string): void {
@@ -1977,6 +2066,9 @@ export class Room {
       agentId: player.agentId,
       hasId: player.hasId,
       lobbyAccess: player.lobbyAccess,
+      breachWindowUsed: player.breachWindowUsed,
+      breachVentUsed: player.breachVentUsed,
+      breachVentArea: player.breachVentArea,
       phoneStashed: player.phoneStashed,
       phoneUsed: player.phoneUsed,
       phoneTaken: player.phoneTaken,

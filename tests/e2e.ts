@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
 import { createGameServer } from '../server/app';
-import { ESCAPE_POINT, FRONT_DOOR, GATE_POS, KIOSK_POS, LOBBY_GATE_Z, travelPointNear, type AreaId } from '../shared/map';
+import { BREACH_ENTRIES, ESCAPE_POINT, FRONT_DOOR, GATE_POS, KIOSK_POS, LOBBY_GATE_Z, travelPointNear, type AreaId } from '../shared/map';
 import { CHECKPOINT_RANGE, JAIL } from '../shared/contracts';
 
 interface DebugShape {
@@ -73,7 +73,11 @@ interface DebugShape {
   chased: boolean;
   hasId: boolean;
   lobbyAccess: boolean;
+  breachWindowUsed: boolean;
+  breachVentUsed: boolean;
+  breachVentArea: AreaId | null;
   phoneStashed: boolean;
+  interactHint: string;
   phoneUsed: boolean;
   phoneTaken: boolean;
   camYaw: number;
@@ -1618,6 +1622,8 @@ async function run(): Promise<void> {
       lockupUntil: number;
       missionTriesLeft: number;
       missionAttempt: number;
+      hasId: boolean;
+      lobbyAccess: boolean;
       tonySleepAt: number;
       tonySuspicion: number;
       tonyCheckAt: number;
@@ -1739,6 +1745,100 @@ async function run(): Promise<void> {
     assert.ok(aBackLot.self!.z < FRONT_DOOR.z, 'back lot sits behind the building');
     console.log(`[e2e] exterior walkable: front plaza z=${aOutside.self!.z}; back service lane renders at (${aBackLot.self!.x}, ${aBackLot.self!.z})`);
 
+    // --------------------------------------------------- exterior breach routes
+    // Start the breach check unbadged, as if Alice had come around the outside instead of through the checkpoint.
+    calmGuards();
+    aliceSim.hasId = false;
+    aliceSim.lobbyAccess = false;
+    // Loose window: approach the west wall window from the grounds and climb inside without a badge.
+    {
+      const westWindow = BREACH_ENTRIES.find((entry) => entry.id === 'west-window')!;
+      calmGuards();
+      aliceSim.area = 'ground';
+      aliceSim.x = westWindow.approach.x;
+      aliceSim.z = westWindow.approach.z;
+      aliceSim.input = { ...zeroInput };
+      aliceSim.graceUntil = room.time + 20000;
+      await alice.bringToFront();
+      await waitDebug(
+        alice,
+        (d) =>
+          !!d.self &&
+          d.area === 'ground' &&
+          !d.hasId &&
+          !d.lobbyAccess &&
+          Math.hypot(d.self.x - westWindow.approach.x, d.self.z - westWindow.approach.z) < 0.6,
+        5000,
+      );
+      const hint = await waitDebug(alice, (d) => (d.interactHint ?? '').includes('Loose Window'), 3000);
+      assert.ok((hint.interactHint ?? '').includes('Climb through'), 'loose window prompt appears outside the west wall');
+      await alice.keyboard.press('e');
+      const climbed = await waitDebug(
+        alice,
+        (d) => d.breachWindowUsed && !!d.self && Math.hypot(d.self.x - westWindow.landing.x, d.self.z - westWindow.landing.z) < 0.7,
+        5000,
+      );
+      assert.equal(climbed.lobbyAccess, false, 'loose window bypasses the badge checkpoint without granting badge access');
+      assert.equal(climbed.area, 'ground');
+      console.log(`[e2e] exterior breach: loose window climbed at (${climbed.self!.x}, ${climbed.self!.z})`);
+    }
+    // Service vent: one crawl lands on a safe floor interior at random-looking (deterministic) destination.
+    {
+      const vent = BREACH_ENTRIES.find((entry) => entry.vent)!;
+      calmGuards();
+      aliceSim.area = 'ground';
+      aliceSim.x = vent.approach.x;
+      aliceSim.z = vent.approach.z;
+      aliceSim.input = { ...zeroInput };
+      aliceSim.graceUntil = room.time + 20000;
+      await waitDebug(
+        alice,
+        (d) => !!d.self && d.area === 'ground' && Math.hypot(d.self.x - vent.approach.x, d.self.z - vent.approach.z) < 0.6,
+        5000,
+      );
+      const ventHint = await waitDebug(alice, (d) => (d.interactHint ?? '').includes('Service Vent'), 3000);
+      assert.ok((ventHint.interactHint ?? '').includes('Crawl into'), 'service vent prompt appears in the north service lane');
+      await alice.keyboard.press('e');
+      const vented = await waitDebug(
+        alice,
+        (d) =>
+          d.breachVentUsed &&
+          !!d.breachVentArea &&
+          d.self?.area === d.breachVentArea &&
+          Math.hypot(d.self.x - vent.approach.x, d.self.z - vent.approach.z) > 1.5,
+        5000,
+      );
+      assert.equal(vented.area, vented.breachVentArea, 'service vent drops Alice onto the chosen interior floor');
+      assert.equal(vented.lobbyAccess, false, 'vent bypasses the badge checkpoint');
+      console.log(`[e2e] exterior breach: service vent dropped Alice on ${vented.breachVentArea}`);
+      // Crawling into the jammed vent from the service lane gives feedback and does not teleport again.
+      calmGuards();
+      aliceSim.area = 'ground';
+      aliceSim.x = vent.approach.x;
+      aliceSim.z = vent.approach.z;
+      aliceSim.input = { ...zeroInput };
+      aliceSim.graceUntil = room.time + 20000;
+      await waitDebug(
+        alice,
+        (d) => !!d.self && d.area === 'ground' && Math.hypot(d.self.x - vent.approach.x, d.self.z - vent.approach.z) < 0.6,
+        5000,
+      );
+      const jammedHint = await waitDebug(alice, (d) => (d.interactHint ?? '').includes('jammed'), 3000);
+      assert.ok((jammedHint.interactHint ?? '').includes('jammed'), 'used vent shows a jammed prompt');
+      await alice.keyboard.press('e');
+      await alice.waitForTimeout(350);
+      const jammed = await waitDebug(alice, (d) => !!d.self && d.area === 'ground' && Math.hypot(d.self.x - vent.approach.x, d.self.z - vent.approach.z) < 0.6, 2500);
+      assert.equal(jammed.area, 'ground', 'jammed vent does not teleport again');
+      // Put Alice back on the ground floor for the remaining flows.
+      calmGuards();
+      aliceSim.area = 'ground';
+      aliceSim.x = 65.5;
+      aliceSim.z = 67;
+      aliceSim.input = { ...zeroInput };
+      aliceSim.graceUntil = room.time + 30000;
+      await waitDebug(alice, (d) => d.area === 'ground' && !!d.self && Math.hypot(d.self.x - 65.5, d.self.z - 67) < 0.8, 5000);
+    }
+
     // ------------------------------------------------- desktop E interaction
     await alice.bringToFront();
     await alice.keyboard.press('e');
@@ -1818,6 +1918,9 @@ async function run(): Promise<void> {
         d.mission?.attempt === 2 &&
         !d.hasId &&
         !d.lobbyAccess &&
+        !d.breachWindowUsed &&
+        !d.breachVentUsed &&
+        d.breachVentArea === null &&
         d.self?.area === 'ground' &&
         d.result === null,
       5000,
@@ -1926,6 +2029,9 @@ async function run(): Promise<void> {
         d.mission?.attempt === 1 &&
         !d.hasId &&
         !d.lobbyAccess &&
+        !d.breachWindowUsed &&
+        !d.breachVentUsed &&
+        d.breachVentArea === null &&
         d.self?.area === 'ground' &&
         d.result === null,
       5000,

@@ -15,6 +15,8 @@ import {
 import {
   AREA_IDS,
   BACK_DOOR,
+  BREACH_ENTRIES,
+  BREACH_RANGE,
   EXTRACT_CENTER,
   FRONT_DOOR,
   GATE_POS,
@@ -23,6 +25,7 @@ import {
   LOBBY_GATE_X_MIN,
   LOBBY_GATE_Z,
   areaDef,
+  breachEntryNear,
   inExtractionZone,
   movePlayer,
   tileToWorld,
@@ -1013,6 +1016,7 @@ function toastIconFor(text: string): string {
   if (/key|lifted|swat|lockup/i.test(text)) return '🗝️';
   if (/holding cell|locked in|cell door|duct|cell/i.test(text)) return '🚓';
   if (/contract closed|contract for/i.test(text)) return '💰';
+  if (/loose window|service vent|wriggled|crawled/i.test(text)) return '🪟';
   return '📋';
 }
 
@@ -1328,6 +1332,12 @@ function handleEvent(ev: GameEvent): void {
         audio.play('notice');
         view.addShake(0.08);
       }
+      break;
+    }
+    case 'breach': {
+      const mine = ev.playerId === myId;
+      pushFeed('🪟', `<b>${escapeHtml(ev.name)}</b> slipped in through the <b>${escapeHtml(ev.label)}</b> (${ev.method === 'vent' ? 'service vent' : 'loose window'}).`, mine ? 'success' : '');
+      if (!mine) audio.play('notice');
       break;
     }
     case 'join': {
@@ -3012,9 +3022,22 @@ function computeHint(me: PlayerView, you: PrivateState): HintResult | null {
       }
     }
   }
+  if (area === 'ground' && c.state === 'active') {
+    const breach = breachEntryNear(area, me.x, me.z, BREACH_RANGE);
+    if (breach) {
+      if (you.chased) return { text: 'No time to climb in — lose security first!', cls: 'danger', touchSub: 'CHASED' };
+      if (breach.vent) {
+        if (you.breachVentUsed) {
+          return { text: 'Service vent is jammed — try the loose windows or badge kiosk', cls: '', touchSub: 'JAMMED' };
+        }
+        return { text: `Crawl into ${breach.label}`, cls: '', touchSub: 'VENT' };
+      }
+      return { text: `Climb through ${breach.label}`, cls: '', touchSub: 'WINDOW' };
+    }
+  }
   const tp = travelPointNear(area, me.x, me.z);
   if (tp) {
-    if (area === 'ground' && !you.lobbyAccess) {
+    if (area === 'ground' && !you.lobbyAccess && !you.breachVentUsed) {
       return {
         text: you.hasId ? 'Elevators locked — scan in at the turnstile' : 'Elevators locked — print a badge at the kiosk',
         cls: '',
@@ -3141,6 +3164,20 @@ function updateLabels(): void {
           hidden: backDist > doorRevealDist,
           dim: true,
         });
+        for (const entry of BREACH_ENTRIES) {
+          const bDist = Math.hypot(self.x - entry.approach.x, self.z - entry.approach.z);
+          if (entry.vent && privateState?.breachVentUsed) continue;
+          specs.push({
+            key: `poi:breach:${entry.id}`,
+            html: entry.vent ? `🪟 ${entry.label.replace('Service Vent', 'SERVICE VENT').toUpperCase()} · CRAWL IN` : `🪟 ${entry.label.toUpperCase()} · CLIMB IN`,
+            className: 'poi breach',
+            x: entry.approach.x,
+            y: 2.55,
+            z: entry.approach.z,
+            hidden: bDist > doorRevealDist,
+            dim: true,
+          });
+        }
       }
     }
 
@@ -3260,6 +3297,17 @@ function updateEdgeIndicators(): void {
       });
     }
     if (currentArea === 'ground' && !privateState.lobbyAccess) {
+      for (const entry of BREACH_ENTRIES) {
+        if (entry.vent && privateState.breachVentUsed) continue;
+        items.push({
+          key: `breach:${entry.id}`,
+          kind: 'clue',
+          x: entry.approach.x,
+          y: 1.6,
+          z: entry.approach.z,
+          label: entry.vent ? 'VENT' : 'WINDOW',
+        });
+      }
       if (!privateState.hasId) {
         items.push({ key: 'kiosk', kind: 'clue', x: KIOSK_POS.x, y: 1.7, z: KIOSK_POS.z, label: 'PRINT ID' });
       } else {
@@ -3824,7 +3872,7 @@ function rimInspectInfoFor(actor: RimActor, scene: RimSceneState): RimInspectInf
     if (!privateState?.lobbyAccess && currentArea === 'ground' && c.state !== 'exfil' && c.state !== 'closed' && c.state !== 'failed') {
       detail = privateState?.hasId
         ? 'Badge printed. Head to the lobby turnstile and scan your ID to get through security.'
-        : 'No contractor badge. Print one at the badge kiosk in the lobby before scanning the turnstile.';
+        : 'No contractor badge. Print one at the badge kiosk in the lobby — or find a loose window or the service vent around the grounds.';
     } else if (c.state === 'active' && c.mystery && !c.targetId) {
       detail = `Cold-case contract: read yellow clues to identify the target (${c.cluesFound}/${c.cluesTotal} found).`;
     } else if (c.state === 'active' && targetDef) {
@@ -3937,6 +3985,7 @@ function updateRimUi(scene: RimSceneState): void {
           ? { icon: '🚧', text: 'Scan badge at lobby turnstile', tone: 'warn' }
           : { icon: '🪪', text: 'Print contractor ID at badge kiosk', tone: 'warn' },
       );
+      if (!privateState?.breachVentUsed) alerts.push({ icon: '🪟', text: 'Grounds breach: service vent or loose windows', tone: 'warn' });
     }
     if (privateState?.chased) alerts.push({ icon: '🚨', text: 'Security is chasing you — break line of sight', tone: 'danger' });
     else if ((privateState?.heat ?? 0) >= DETECTION.suspiciousThreshold) {
@@ -4496,6 +4545,9 @@ requestAnimationFrame(frame);
   chased: privateState?.chased ?? false,
   hasId: privateState?.hasId ?? false,
   lobbyAccess: privateState?.lobbyAccess ?? false,
+  breachWindowUsed: privateState?.breachWindowUsed ?? false,
+  breachVentUsed: privateState?.breachVentUsed ?? false,
+  breachVentArea: privateState?.breachVentArea ?? null,
   phoneStashed: privateState?.phoneStashed ?? false,
   phoneUsed: privateState?.phoneUsed ?? false,
   phoneTaken: privateState?.phoneTaken ?? false,
@@ -4544,6 +4596,7 @@ requestAnimationFrame(frame);
   rimSelected: selectedRimKey,
   rimInspectName: rimInspectName.textContent,
   rimAlerts: rimAlertList.children.length,
+  interactHint: interactHint.classList.contains('hidden') ? '' : interactText.textContent ?? '',
   render: isRimMode()
     ? { calls: rim.stats.drawCalls, triangles: rim.stats.shapes }
     : { calls: view.renderer.info.render.calls, triangles: view.renderer.info.render.triangles },

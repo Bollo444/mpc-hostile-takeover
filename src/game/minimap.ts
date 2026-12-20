@@ -1,5 +1,6 @@
 import { DETECTION, type GuardState } from '../../shared/contracts';
 import {
+  BREACH_ENTRIES,
   EXTRACT_CENTER,
   FRONT_DOOR,
   TILE,
@@ -186,6 +187,22 @@ export class Minimap {
       // Back service door (locked).
       ctx.fillStyle = '#7a5cff';
       ctx.fillRect(32.3, 9.55, 1.4, 0.45);
+      for (const entry of BREACH_ENTRIES) {
+        const cx = entry.approach.x / TILE;
+        const cz = entry.approach.z / TILE;
+        ctx.fillStyle = entry.vent ? '#9bc28e' : '#ff9d5c';
+        ctx.strokeStyle = '#241c3a';
+        ctx.lineWidth = 0.1;
+        if (entry.vent) {
+          ctx.fillRect(cx - 0.3, cz - 0.35, 0.6, 0.7);
+          ctx.strokeRect(cx - 0.3, cz - 0.35, 0.6, 0.7);
+        } else {
+          ctx.beginPath();
+          ctx.arc(cx, cz, 0.32, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
     }
     this.bases.set(area, base);
     return base;

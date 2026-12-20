@@ -14,6 +14,9 @@ import { CLUE_SPOTS, pickClueSpots, zoneNameAtTile } from '../shared/clues';
 import {
   AREA_IDS,
   BACK_DOOR,
+  BREACH_ENTRIES,
+  BREACH_RANGE,
+  VENT_LANDINGS,
   ESCAPE_POINT,
   EXTRACT_CENTER,
   FRONT_DOOR,
@@ -26,6 +29,7 @@ import {
   TILE,
   TRAVEL_POINTS,
   areaDef,
+  breachEntryNear,
   blocksVisionAt,
   charAt,
   collidesCircle,
@@ -39,6 +43,7 @@ import {
   tileToWorld,
   traceLine,
   travelPointNear,
+  ventLandingFor,
   type AreaId,
 } from '../shared/map';
 import { AGENT_DEFS, GUARD_DEFS, NPC_DEFS, agentDefById, sanitizeAgentId } from '../shared/roster';
@@ -159,6 +164,35 @@ test('the front entrance opens onto the grounds and the back staff door is solid
     assert.equal(isWalkableTile(col, row, 'ground'), true, `tile ${col},${row} is walkable back lot`);
   }
   assert.equal(isExteriorCell('floor2', 5, 5), false);
+});
+
+test('external breach entries are walkable exterior approaches with interior landing spots', () => {
+  assert.equal(BREACH_ENTRIES.length, 3);
+  assert.equal(BREACH_ENTRIES.filter((entry) => entry.vent).length, 1);
+  for (const entry of BREACH_ENTRIES) {
+    const approachCol = Math.floor(entry.approach.x / TILE);
+    const approachRow = Math.floor(entry.approach.z / TILE);
+    assert.equal(isExteriorCell('ground', approachCol, approachRow), true, `${entry.id} approach is outside`);
+    assert.equal(isWalkableTile(approachCol, approachRow, 'ground'), true, `${entry.id} approach is walkable`);
+    assert.equal(collidesCircle(entry.approach.x, entry.approach.z, DETECTION.playerRadius, 'ground'), false);
+    assert.equal(breachEntryNear('ground', entry.approach.x, entry.approach.z, BREACH_RANGE)?.id, entry.id);
+    if (!entry.vent) {
+      const landingCol = Math.floor(entry.landing.x / TILE);
+      const landingRow = Math.floor(entry.landing.z / TILE);
+      assert.equal(isExteriorCell('ground', landingCol, landingRow), false, `${entry.id} landing is inside`);
+      assert.equal(isWalkableTile(landingCol, landingRow, 'ground'), true, `${entry.id} landing is walkable`);
+      assert.equal(collidesCircle(entry.landing.x, entry.landing.z, DETECTION.playerRadius, 'ground'), false);
+    }
+  }
+  for (const landing of VENT_LANDINGS) {
+    assert.equal(isWalkableTile(Math.floor(landing.x / TILE), Math.floor(landing.z / TILE), landing.area), true, `vent landing ${landing.label}`);
+    assert.equal(collidesCircle(landing.x, landing.z, DETECTION.playerRadius, landing.area), false, `vent landing ${landing.label} fits`);
+  }
+  assert.deepEqual(ventLandingFor('p1', 0), ventLandingFor('p1', 0), 'vent landing is deterministic');
+  const ventAreas = new Set(Array.from({ length: 24 }, (_, i) => ventLandingFor(`p${i}`, i).area));
+  assert.ok(ventAreas.size > 1, 'vent varies across agents and attempts');
+  const westWindow = BREACH_ENTRIES.find((entry) => entry.id === 'west-window')!;
+  assert.equal(breachEntryNear('ground', westWindow.landing.x, westWindow.landing.z, 10), null, 'interior landings do not trigger exterior breaches');
 });
 
 test('every NPC and guard patrol leg is walkable in its own area and pathfindable', () => {

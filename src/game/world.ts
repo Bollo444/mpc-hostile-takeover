@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   BACK_DOOR,
+  BREACH_ENTRIES,
   EXTRACT_CENTER,
   FRONT_DOOR,
   GATE_POS,
@@ -2040,6 +2041,7 @@ export class OfficeWorld {
   private buildExteriorProps(): void {
     this.buildFrontEntrance();
     this.buildBackEntrance();
+    this.buildBreachEntries();
     this.buildPond();
     this.buildHedges();
     this.buildCars();
@@ -2096,6 +2098,49 @@ export class OfficeWorld {
     sign.scale.set(1.35, 0.78, 1);
     this.group.add(sign);
     glowBox(this.group, 0.24, 0.14, 0.1, '#ff5d73', 66, 2.79, 19.68);
+  }
+
+  private buildBreachEntries(): void {
+    for (const entry of BREACH_ENTRIES) {
+      const g = new THREE.Group();
+      this.group.add(g);
+      if (entry.vent) {
+        g.position.set(entry.approach.x, 0, entry.approach.z + 0.55);
+        box(g, 1.5, 1.9, 0.36, '#59626a', 0, 1.05, 0);
+        box(g, 1.72, 0.16, 0.48, '#ffcc33', 0, 2.06, 0);
+        for (let i = 0; i < 4; i++) {
+          box(g, 1.18, 0.09, 0.06, '#aab3b8', 0, 0.42 + i * 0.36, 0.2, { cast: false });
+        }
+        box(g, 0.12, 1.0, 0.5, '#3a4147', -0.58, 1.0, 0.04);
+        box(g, 0.12, 1.0, 0.5, '#3a4147', 0.58, 1.0, 0.04);
+        // A spilled maintenance pallet / loose panel flags the service vent from the lane.
+        box(g, 0.8, 0.12, 0.62, '#d9a066', 1.25, 0.1, -0.18, { ry: 0.22 });
+        outlineGroup(g, 1.03, 30);
+        continue;
+      }
+      const leftSide = entry.id === 'west-window';
+      const wallX = entry.approach.x + (leftSide ? 0.9 : -0.9);
+      const wz = entry.approach.z;
+      g.position.set(wallX, 0, wz);
+      // Loose timber-and-glass window frame leaning just off the exterior wall.
+      box(g, 0.18, 1.55, 1.65, '#7d6240', 0, 1.28, 0);
+      box(g, 0.23, 1.18, 1.38, '#87cfe3', 0, 1.3, 0, { cast: false });
+      box(g, 0.08, 1.34, 0.18, '#3a2b1a', 0, 1.28, 0);
+      box(g, 0.26, 0.14, 1.85, '#ffcc33', 0, 2.08, 0);
+      // Open, dangling frame leaf and a landing mat inside.
+      const leaf = box(g, 0.1, 1.3, 0.86, '#9b7d4e', leftSide ? 0.55 : -0.55, 1.25, 0.42, { ry: leftSide ? -0.55 : 0.55 });
+      void leaf;
+      box(g, 0.08, 1.22, 0.72, '#87cfe3', leftSide ? 0.6 : -0.6, 1.25, 0.42, {
+        ry: leftSide ? -0.55 : 0.55,
+        mat: flatMat('#87cfe3', { transparent: true, opacity: 0.5 }),
+        cast: false,
+        receive: false,
+      });
+      const matX = entry.landing.x - wallX;
+      const matZ = entry.landing.z - wz;
+      box(g, 1.3, 0.045, 1.02, '#e3b24c', matX, 0.045, matZ, { cast: false });
+      outlineGroup(g, 1.03, 30);
+    }
   }
 
   private buildPond(): void {

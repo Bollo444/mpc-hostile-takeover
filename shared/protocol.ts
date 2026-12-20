@@ -185,6 +185,10 @@ export interface PrivateState {
   hasId: boolean;
   /** Player has scanned their badge and may pass the lobby turnstile. */
   lobbyAccess: boolean;
+  /** Unofficial entry routes found from the grounds during this mission attempt. */
+  breachWindowUsed: boolean;
+  breachVentUsed: boolean;
+  breachVentArea: AreaId | null;
   /** Burner phone hidden on the body during lockup, available in the cell. */
   phoneStashed: boolean;
   phoneUsed: boolean;
@@ -226,6 +230,16 @@ export type GameEvent =
   | { type: 'event'; kind: 'contract'; playerId: string; name: string; payout: Payout; targetName: string; t: number }
   | { type: 'event'; kind: 'join'; playerId: string; name: string; color: string; t: number }
   | { type: 'event'; kind: 'leave'; playerId: string; name: string; t: number }
+  | {
+      type: 'event';
+      kind: 'breach';
+      playerId: string;
+      name: string;
+      method: 'window' | 'vent';
+      area: AreaId;
+      label: string;
+      t: number;
+    }
   | { type: 'event'; kind: 'alarm'; playerId: string; name: string; t: number }
   | { type: 'event'; kind: 'escape'; playerId: string; name: string; method: Exclude<JailAction, 'steal'>; t: number }
   | { type: 'event'; kind: 'bark'; guardId: string; text: string; t: number };

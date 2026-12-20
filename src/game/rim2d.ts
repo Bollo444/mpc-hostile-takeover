@@ -6,6 +6,7 @@
  */
 import {
   BACK_DOOR,
+  BREACH_ENTRIES,
   EXTRACT_CENTER,
   FRONT_DOOR,
   GATE_POS,
@@ -1103,6 +1104,7 @@ export class RimWorld2DRenderer {
       fillStroke(ctx, '#7e5a45', INK, 0.06);
       ctx.fillStyle = '#d5b56c';
       ctx.fillRect(BACK_DOOR.x - 0.08, BACK_DOOR.z - 0.08, 0.16, 0.16);
+      for (const entry of BREACH_ENTRIES) this.drawBreachFixture(entry);
     }
 
     // Elevator doors on the current floor
@@ -1120,6 +1122,44 @@ export class RimWorld2DRenderer {
       ctx.lineWidth = 0.05;
       ctx.strokeRect(tp.x - 0.85, tp.z - 0.42, 1.7, 0.84);
     }
+  }
+
+  private drawBreachFixture(entry: (typeof BREACH_ENTRIES)[number]): void {
+    const ctx = this.ctx;
+    const x = entry.landing.x;
+    const z = entry.landing.z;
+    if (entry.vent) {
+      const cx = entry.approach.x;
+      const cz = entry.approach.z;
+      ctx.save();
+      rr(ctx, cx - 0.62, cz - 0.95, 1.24, 1.5, 0.14);
+      fillStroke(ctx, '#5e666d', INK, 0.09);
+      ctx.fillStyle = '#9ba4aa';
+      for (let i = 0; i < 4; i++) ctx.fillRect(cx - 0.46, cz - 0.72 + i * 0.25, 0.92, 0.08);
+      ctx.fillStyle = '#ffcc33';
+      ctx.fillRect(cx - 0.5, cz - 1.02, 1.0, 0.12);
+      ctx.restore();
+      return;
+    }
+    // Loose window: glass frame drawn into the west/east wall, landing mat on the interior side.
+    const towardInside = entry.id === 'east-window' ? -1 : 1;
+    const wx = entry.approach.x + (towardInside > 0 ? 0.95 : -0.95);
+    const wz = entry.approach.z;
+    ctx.save();
+    rr(ctx, wx - 0.22, wz - 0.86, 0.44, 1.72, 0.08);
+    fillStroke(ctx, '#9b7d4e', INK, 0.08);
+    ctx.fillStyle = '#87cfe3';
+    ctx.fillRect(wx - 0.12, wz - 0.7, 0.24, 1.4);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+    ctx.lineWidth = 0.05;
+    ctx.beginPath();
+    ctx.moveTo(wx - 0.08, wz - 0.6);
+    ctx.lineTo(wx + 0.08, wz + 0.1);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255, 204, 51, 0.35)';
+    rr(ctx, x - 0.6, z - 0.5, 1.2, 1.0, 0.12);
+    ctx.fill();
+    ctx.restore();
   }
 
   private drawClues(state: RimSceneState): void {
