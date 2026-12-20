@@ -111,6 +111,7 @@ export class GameView {
   readonly lowPower: boolean;
 
   menuMode = true;
+  private renderEnabled = true;
   basementMode = false;
   area: AreaId = 'ground';
   private zoom = 1;
@@ -406,6 +407,11 @@ export class GameView {
     this.lastOrbitAt = this.elapsed;
   }
 
+  /** Enable/disable the 3D WebGL render pass (camera state still updates when disabled). */
+  setRenderEnabled(on: boolean): void {
+    this.renderEnabled = on;
+  }
+
   setMenuMode(menu: boolean): void {
     this.menuMode = menu;
     if (!menu) {
@@ -484,7 +490,7 @@ export class GameView {
       this.camera.position.lerp(this.desiredPos, k);
       this.look.lerp(this.desiredLook, k);
     } else if (this.basementMode) {
-      this.basement.update(dt);
+      if (this.renderEnabled) this.basement.update(dt);
       const bf = basementFocus ?? { x: this.basement.playerAnchor.x, z: this.basement.playerAnchor.z, yaw: 0 };
       const targetYaw = bf.yaw ?? 0;
       this.camYaw = lerpAngle(this.camYaw, targetYaw, 1 - Math.exp(-dt * 6.5));
@@ -564,9 +570,11 @@ export class GameView {
       }
     }
 
-    if (!this.menuMode && !this.basementMode) this.world.update(dt);
-    this.fx.update(dt);
-    this.renderer.render(this.scene, this.camera);
+    if (this.renderEnabled) {
+      if (!this.menuMode && !this.basementMode) this.world.update(dt);
+      this.fx.update(dt);
+    }
+    if (this.renderEnabled) this.renderer.render(this.scene, this.camera);
   }
 
   projectPoint(x: number, y: number, z: number): ScreenPoint {

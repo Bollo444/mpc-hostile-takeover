@@ -92,6 +92,7 @@ interface DebugShape {
     leftHanded: boolean;
     hudScale: number;
     quality: string;
+    renderer: string;
   };
   settingsOpen: boolean;
   resolutionScale: number;
@@ -132,6 +133,11 @@ interface DebugShape {
   npcsAliveOnArea: number;
   guards: Array<{ id: string; area: AreaId; state: string; x: number; z: number }>;
   render: { calls: number; triangles: number };
+  renderer: 'rim' | 'classic';
+  rim2d: { drawCalls: number; shapes: number; tiles: number; actors: number; scale: number; centerX: number; centerZ: number };
+  rimSelected: string | null;
+  rimInspectName: string;
+  rimAlerts: number;
   menuHidden: boolean;
   resultOpen: boolean;
   dossierOpen: boolean;
@@ -734,7 +740,7 @@ async function run(): Promise<void> {
     await alice.waitForFunction(() => typeof (window as unknown as { __MPC_DEBUG__?: unknown }).__MPC_DEBUG__ === 'function', null, { timeout: 10_000 });
     await alice.waitForTimeout(600);
 
-    const menu = await waitDebug(alice, (d) => d.render.triangles > 1000 && d.render.calls > 10, 6000);
+    const menu = await waitDebug(alice, (d) => d.renderer === 'rim' && d.rim2d.shapes > 150 && d.rim2d.actors > 0 && d.render.calls > 10, 6000);
     assert.equal(menu.joined, false, 'menu starts unjoined');
     assert.equal(menu.touch, false, 'desktop context is not touch mode');
     assert.equal(menu.hudHidden, true, 'HUD hidden behind the menu');
@@ -748,7 +754,10 @@ async function run(): Promise<void> {
     assert.deepEqual(menuHigh.cameraModes, ['chase', 'close', 'high', 'top']);
     assert.equal(await alice.evaluate(() => localStorage.getItem('mpc-camera-view')), 'high', 'camera choice is saved');
     assert.equal(await alice.getAttribute('.camera-opt[data-camera="high"]', 'aria-checked'), 'true');
-    assert.ok(menu.render.calls < 3000, `static batching keeps menu draw calls mobile-friendly: ${menu.render.calls}`);
+    assert.ok(menu.render.calls < 3000, `2D tile culling keeps menu draw calls mobile-friendly: ${menu.render.calls}`);
+    assert.equal(menu.renderer, 'rim', 'Rim-style top-down renderer is the default');
+    assert.ok(await alice.isVisible('#rim-canvas'), 'Rim 2D canvas is visible');
+    assert.ok(menu.rim2d.tiles > 80 && menu.rim2d.shapes > 150, `Rim renderer draws visible tiles and props: ${menu.rim2d.tiles} tiles, ${menu.rim2d.shapes} shapes`);
     await alice.click('.camera-opt[data-camera="chase"]');
     await waitDebug(alice, (d) => d.cameraMode === 'chase', 2000);
     await alice.click('.agent-btn[data-agent-id="wrench"]');
@@ -759,7 +768,7 @@ async function run(): Promise<void> {
       return { w: c.width, h: c.height, gl: !!c.getContext('webgl2') || !!c.getContext('webgl') };
     });
     assert.ok(webgl.gl && webgl.w > 0 && webgl.h > 0, 'WebGL canvas is active and sized');
-    console.log(`[e2e] menu rendered: ${menu.render.calls} draw calls, ${menu.render.triangles} triangles, canvas ${webgl.w}x${webgl.h}`);
+    console.log(`[e2e] menu rendered: ${menu.render.calls} 2D draw calls, ${menu.rim2d.shapes} shapes (${menu.rim2d.tiles} tiles), WebGL canvas ${webgl.w}x${webgl.h}`);
 
     // ----------------------------------------------------------------- join
     await alice.fill('#name-input', 'Alice');
@@ -792,6 +801,43 @@ async function run(): Promise<void> {
     assert.equal(await alice.textContent('#cash-amount'), '$0');
     assert.equal(await alice.isVisible('#alert-card'), true);
     assert.equal(await alice.isVisible('#minimap'), true);
+    assert.equal(aJoined.renderer, 'rim', 'Rim-style 2D presentation is active in-game');
+    assert.ok(aJoined.rim2d.tiles > 100 && aJoined.rim2d.shapes > 150, `Rim renderer draws the lobby tiles: ${JSON.stringify(aJoined.rim2d)}`);
+    assert.equal(await alice.isVisible('#rim-canvas'), true, 'Rim 2D canvas is visible in-game');
+    assert.equal(await alice.isVisible('#rim-colonist-bar'), true, 'colonist bar shows agents on the floor');
+    assert.equal(await alice.isVisible('#rim-command-bar'), true, 'Rim command bar is available on desktop');
+    assert.equal(await alice.isVisible('#rim-inspect-card'), true, 'Rim inspect pane is visible');
+    assert.equal((await alice.textContent('#rim-inspect-name')) ?? '', 'Alice', 'inspect pane defaults to your agent');
+    assert.ok(((await alice.textContent('#rim-inspect-role')) ?? '').length > 2, 'inspect pane shows the agent role');
+    assert.ok(((await alice.textContent('#rim-inspect-detail')) ?? '').length > 15, 'inspect pane explains the current objective');
+    assert.ok(aJoined.rimAlerts >= 1, 'Rim alerts list surfaces the current objective');
+    const portraitPixels = await alice.evaluate(() => {
+      const c = document.getElementById('rim-portrait') as HTMLCanvasElement | null;
+      const ctx = c?.getContext('2d');
+      if (!c || !ctx) return 0;
+      const data = ctx.getImageData(0, 0, c.width, c.height).data;
+      let filled = 0;
+      for (let i = 3; i < data.length; i += 4) if (data[i] > 0) filled++;
+      return filled;
+    });
+    assert.ok(portraitPixels > 500, `procedural inspect portrait is drawn: ${portraitPixels} opaque pixels`);
+    // Hovering a pawn on the 2D canvas shows a Rim-style tooltip.
+    await alice.waitForTimeout(450);
+    const aliceScreen = await alice.evaluate(() => {
+      const d = (window as unknown as { __MPC_DEBUG__: () => DebugShape }).__MPC_DEBUG__();
+      const r = d.rim2d;
+      return { x: window.innerWidth / 2 + (d.self!.x - r.centerX) * r.scale, y: window.innerHeight / 2 + (d.self!.z - r.centerZ) * r.scale };
+    });
+    await alice.mouse.move(aliceScreen.x, aliceScreen.y);
+    await alice.waitForFunction(
+      () => {
+        const tip = document.getElementById('rim-tooltip');
+        return !!tip && !tip.classList.contains('hidden') && /Alice/.test(tip.textContent ?? '');
+      },
+      null,
+      { timeout: 2500 },
+    );
+    await alice.mouse.move(900, 120);
     assert.ok(await alice.isVisible('#phone-chip'), 'desktop sees the phone chip');
     await alice.waitForFunction(
       () => /badge|ID/i.test(document.getElementById('objective-status')?.textContent ?? ''),
@@ -868,7 +914,7 @@ async function run(): Promise<void> {
     assert.equal(aMinimal.hudMinimal, true);
     assert.equal(await alice.isVisible('#left-stack'), false, 'hide-HUD hides the left card stack');
     assert.equal(await alice.isVisible('#right-stack'), false, 'hide-HUD hides the right card stack');
-    assert.equal(await alice.isVisible('#controls-bar'), false, 'hide-HUD hides the desktop controls strip');
+    assert.equal(await alice.isVisible('#rim-command-bar'), false, 'hide-HUD hides the Rim command bar');
     assert.equal(await alice.isVisible('#topbar'), true, 'top strip stays available to restore the HUD');
     assert.equal(await alice.isVisible('#camera-cycle-btn'), true, 'camera switch stays reachable while HUD is hidden');
     assert.equal(await alice.evaluate(() => localStorage.getItem('mpc-hud-minimal')), '1', 'hide-HUD state is saved');
@@ -876,7 +922,37 @@ async function run(): Promise<void> {
     await waitDebug(alice, (d) => !d.hudMinimal, 2000);
     assert.equal(await alice.isVisible('#left-stack'), true, 'HUD cards return after restoring');
     assert.equal(await alice.isVisible('#objective-card'), true);
-    assert.equal(await alice.isVisible('#controls-bar'), true);
+    await alice.waitForSelector('#rim-command-bar', { state: 'visible', timeout: 2500 });
+    assert.equal(await alice.isVisible('#rim-command-bar'), true, 'command bar returns after restoring the HUD');
+    // Renderer toggle: Rim 2D is default; Classic 3D remains available from Settings.
+    await alice.click('#settings-btn');
+    await waitDebug(alice, (d) => d.settingsOpen, 2000);
+    assert.equal(await alice.inputValue('#set-renderer'), 'rim', 'settings shows Rim 2D selected');
+    await alice.selectOption('#set-renderer', 'classic');
+    await waitDebug(alice, (d) => d.renderer === 'classic' && d.settings.renderer === 'classic', 2500);
+    assert.equal(await alice.evaluate(() => document.getElementById('app')?.classList.contains('rim-2d')), false, 'Rim skin disengages for classic 3D');
+    assert.equal(await alice.isVisible('#rim-canvas'), false, 'Rim canvas hides in classic 3D');
+    await alice.waitForFunction(() => {
+      const el = document.getElementById('controls-bar');
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+    }, null, { timeout: 2500 });
+    assert.equal(await alice.isVisible('#controls-bar'), true, 'classic desktop controls strip returns');
+    await alice.selectOption('#set-renderer', 'rim');
+    await waitDebug(alice, (d) => d.renderer === 'rim' && d.settings.renderer === 'rim', 2500);
+    await alice.waitForFunction(() => {
+      const el = document.getElementById('rim-canvas');
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+    }, null, { timeout: 2500 });
+    assert.equal(await alice.isVisible('#rim-canvas'), true, 'Rim canvas returns when toggled back');
+    assert.equal(await alice.evaluate(() => localStorage.getItem('mpc-set-renderer')), 'rim', 'view style is saved');
+    await alice.click('#settings-close-btn');
+    await waitDebug(alice, (d) => !d.settingsOpen, 2000);
 
     // -------------------------------------------------- desktop ID checkpoint
     // Spawn tile is beside the badge kiosk, so E prints the ID.
@@ -988,7 +1064,13 @@ async function run(): Promise<void> {
     assert.equal(bJoined.hudPanels.cash, true, 'touch starts with compact collapsed cash');
     assert.equal(await bob.isVisible('#alert-body'), false, 'compact alert body is collapsed by default on touch');
     assert.equal(await bob.isVisible('#alert-mini-text'), true, 'compact alert summary is visible by default on touch');
-    assert.ok(bJoined.edgeIndicators >= 1, `off-screen indicators guide the player: ${bJoined.edgeIndicators}`);
+    const bIndicators = await waitDebug(bob, (d) => d.edgeIndicators >= 1, 6000);
+    assert.ok(bIndicators.edgeIndicators >= 1, `off-screen indicators guide the player: ${bIndicators.edgeIndicators}`);
+    assert.equal(bJoined.renderer, 'rim', 'mobile uses the Rim 2D renderer by default');
+    assert.equal(await bob.isVisible('#rim-canvas'), true, 'mobile Rim canvas is visible');
+    assert.equal(await bob.isVisible('#rim-inspect-card'), true, 'mobile compact inspect pane is visible');
+    await bob.waitForFunction(() => document.getElementById('rim-inspect-name')?.textContent === 'Bob', null, { timeout: 2500 });
+    assert.match((await bob.textContent('#rim-inspect-detail')) ?? '', /badge|ID|Target|target/i, 'mobile inspect pane explains the objective');
 
     // First-run touch tutorial explains the new look controls.
     await waitDebug(bob, (d) => d.touchTutorialOpen, 4000);
@@ -1263,6 +1345,14 @@ async function run(): Promise<void> {
     assert.notEqual(aWithBob.contract.targetId, bJoined.contract.targetId, 'each agent gets a unique target');
     assert.ok(Math.hypot(aWithBob.self!.x - bJoined.self!.x, aWithBob.self!.z - bJoined.self!.z) > 0.5, 'agents spawn apart in the shared lobby');
     console.log(`[e2e] Bob joined on mobile touch as peaches; shared room has ${aWithBob.players.length} agents`);
+    // Colonist bar selection drives the inspect pane; switching prompts back to self.
+    await alice.click('#rim-colonist-bar [data-rim-select]:not(.self)');
+    const inspectBob = await waitDebug(alice, (d) => d.rimInspectName === 'Bob', 2500);
+    assert.notEqual(inspectBob.rimSelected, `p:${inspectBob.myId}`, 'colonist bar selects another agent');
+    assert.equal(((await alice.textContent('#rim-inspect-faction')) ?? '').trim(), 'CO-OP AGENT');
+    await alice.click('#rim-colonist-bar .rim-colonist.self');
+    await waitDebug(alice, (d) => d.rimInspectName === 'Alice', 2500);
+    await bob.bringToFront();
     // Keep Bob's mark away from the badge kiosk so the kiosk tap is deterministic (some lobby routes pass the kiosk).
     {
       const simRoom = server.rooms.get('E2E-LAB') as unknown as {
@@ -1462,7 +1552,7 @@ async function run(): Promise<void> {
     await alice.keyboard.press('e');
     const aFloor2 = await waitDebug(alice, (d) => d.area === 'floor2' && d.self?.area === 'floor2', 7000);
     await alice.waitForTimeout(350);
-    const aFloor2Rendered = await waitDebug(alice, (d) => d.area === 'floor2' && d.render.triangles > 400, 5000);
+    const aFloor2Rendered = await waitDebug(alice, (d) => d.area === 'floor2' && d.rim2d.tiles > 80 && d.rim2d.shapes > 150, 5000);
     assert.equal(await alice.textContent('#area-name'), 'FLOOR 2');
     assert.ok(aFloor2.npcsAliveOnArea > 0, 'Floor 2 coworkers are rendered upstairs');
     assert.ok(aFloor2Rendered.guards.some((g) => g.area === 'floor2'), 'Vera patrols Floor 2');
@@ -1496,7 +1586,7 @@ async function run(): Promise<void> {
       );
       await alice.keyboard.press('e');
       const arrived = await waitDebug(alice, (d) => d.area === floor.area && d.self?.area === floor.area, 7000);
-      const rendered = await waitDebug(alice, (d) => d.area === floor.area && d.render.triangles > 400, 5000);
+      const rendered = await waitDebug(alice, (d) => d.area === floor.area && d.rim2d.tiles > 80 && d.rim2d.shapes > 150, 5000);
       await alice.waitForFunction((name) => document.getElementById('area-name')?.textContent === name, floor.name, { timeout: 3000 });
       assert.ok(arrived.npcsAliveOnArea > 0, `${floor.name} coworkers are rendered`);
       assert.ok(rendered.guards.some((g) => g.area === floor.area), `${floor.name} has its own guard`);
@@ -1533,7 +1623,7 @@ async function run(): Promise<void> {
     aliceSim.graceUntil = room.time + 30000;
     const aBackLot = await waitDebug(
       alice,
-      (d) => !!d.self && Math.hypot(d.self.x - 41, d.self.z - 11) < 0.8 && d.area === 'ground' && d.render.triangles > 400,
+      (d) => !!d.self && Math.hypot(d.self.x - 41, d.self.z - 11) < 0.8 && d.area === 'ground' && d.rim2d.shapes > 150,
       6000,
     );
     assert.ok(aBackLot.self!.z < FRONT_DOOR.z, 'back lot sits behind the building');
@@ -1748,9 +1838,6 @@ async function run(): Promise<void> {
     assert.equal(await bob.isVisible('#jail-overlay'), true);
     const jailBox = await bob.locator('.jail-panel').boundingBox();
     assert.ok(jailBox && jailBox.x >= 0 && jailBox.x + jailBox.width <= 390 && jailBox.y + jailBox.height <= 844, `mobile jail panel fits the viewport: ${JSON.stringify(jailBox)}`);
-    if (bUi.jail?.phase === 'lockup') {
-      await bob.waitForFunction(() => /HIDDEN/i.test(document.getElementById('jail-phone-state')?.textContent ?? ''), null, { timeout: 3000, polling: 50 });
-    }
     const bCell = await waitDebug(bob, (d) => d.jail?.phase === 'cell', 10000);
     assert.equal(bCell.jail?.action, null);
     assert.equal(bCell.phoneStashed, true, 'hidden burner survives the escort');

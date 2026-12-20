@@ -96,6 +96,63 @@ export class EdgeIndicators {
     this.visible = shown;
   }
 
+  /** Screen-edge arrows using a raw screen-space projector from the 2D top-down renderer. */
+  updateProjected(
+    project: (x: number, z: number) => { x: number; y: number },
+    items: IndicatorItem[],
+    width: number,
+    height: number,
+    pad: IndicatorPadding,
+  ): void {
+    const seen = new Set<string>();
+    let shown = 0;
+    const centerX = width / 2;
+    const centerY = height / 2;
+    const halfW = Math.max(40, width / 2 - Math.max(pad.left, pad.right));
+    const halfH = Math.max(40, height / 2 - Math.max(pad.top, pad.bottom));
+    for (const item of items) {
+      seen.add(item.key);
+      const p = project(item.x, item.z);
+      const onScreen = p.x > pad.left + 46 && p.x < width - pad.right - 46 && p.y > pad.top + 46 && p.y < height - pad.bottom - 46;
+      const el = this.getEl(item.key);
+      const cls = `edge-ind ${item.kind}${item.state ? ` ${item.state}` : ''}`;
+      if (el.cls !== cls) {
+        el.root.className = cls;
+        el.cls = cls;
+      }
+      if (el.text.textContent !== item.label) el.text.textContent = item.label;
+      if (onScreen) {
+        el.root.style.display = 'none';
+        continue;
+      }
+      shown += 1;
+      el.root.style.display = '';
+      let pxDir = p.x - centerX;
+      let pyDir = p.y - centerY;
+      const len = Math.hypot(pxDir, pyDir) || 1;
+      pxDir /= len;
+      pyDir /= len;
+      const scaleX = Math.abs(pxDir) > 1e-4 ? halfW / Math.abs(pxDir) : Infinity;
+      const scaleY = Math.abs(pyDir) > 1e-4 ? halfH / Math.abs(pyDir) : Infinity;
+      const reach = Math.min(scaleX, scaleY);
+      let px = centerX + pxDir * reach;
+      let py = centerY + pyDir * reach;
+      px = Math.max(pad.left, Math.min(width - pad.right, px));
+      py = Math.max(pad.top, Math.min(height - pad.bottom, py));
+      el.root.style.left = `${px.toFixed(1)}px`;
+      el.root.style.top = `${py.toFixed(1)}px`;
+      const rot = (Math.atan2(pyDir, pxDir) * 180) / Math.PI + 90;
+      el.arrow.style.transform = `rotate(${rot.toFixed(1)}deg)`;
+    }
+    for (const [key, el] of this.els) {
+      if (!seen.has(key)) {
+        el.root.remove();
+        this.els.delete(key);
+      }
+    }
+    this.visible = shown;
+  }
+
   private getEl(key: string): IndicatorEl {
     let el = this.els.get(key);
     if (!el) {

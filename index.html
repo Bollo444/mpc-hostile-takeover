@@ -8,14 +8,16 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta
       name="description"
-      content="MPC: Hostile Takeover — a cartoon 3D multiplayer office stealth game for desktop and mobile. Pick escalating missions across five floors and the grounds, print your ID, hunt targets, dodge security, survive the holding cell, and ride the elevator out."
+      content="MPC: Hostile Takeover — a RimWorld-inspired top-down 2D multiplayer office stealth game for desktop and mobile, with the classic cartoon 3D view still available. Pick escalating missions across five floors and the grounds, print your ID, hunt targets, dodge security, survive the holding cell, and ride the elevator out."
     />
-    <title>MPC: Hostile Takeover — Cartoon Office Stealth</title>
+    <title>MPC: Hostile Takeover — Rim-Style Office Stealth</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   </head>
   <body>
     <div id="app">
-      <canvas id="game-canvas" aria-label="MPC Hostile Takeover 3D game view"></canvas>
+      <canvas id="game-canvas" aria-label="MPC Hostile Takeover classic 3D game view"></canvas>
+      <canvas id="rim-canvas" aria-label="MPC Hostile Takeover top-down colony-style game view"></canvas>
+      <div id="rim-tooltip" class="hidden" aria-hidden="true"></div>
       <div id="danger-vignette" aria-hidden="true"></div>
       <div id="labels" aria-hidden="true"></div>
       <div id="edge-indicators" aria-hidden="true"></div>
@@ -73,6 +75,23 @@
               <div id="alert-sub" class="alert-sub">How close security is to finding you. Stay behind cover. Crouch to hide.</div>
             </div>
           </section>
+          <section id="rim-inspect-card" class="hud-card rim-only">
+            <div class="rim-inspect-head">
+              <canvas id="rim-portrait" class="rim-portrait" width="96" height="96" aria-hidden="true"></canvas>
+              <div class="rim-inspect-id">
+                <span id="rim-inspect-faction" class="tiny-label">YOUR AGENT</span>
+                <strong id="rim-inspect-name">—</strong>
+                <span id="rim-inspect-role">—</span>
+                <span id="rim-inspect-status" class="rim-status-pill">IDLE</span>
+              </div>
+            </div>
+            <p id="rim-inspect-detail" class="rim-inspect-detail">—</p>
+            <div class="rim-bars">
+              <div class="rim-bar-row"><span id="rim-bar1-label">DETECTION</span><div class="rim-bar-track"><div id="rim-bar1-fill" class="rim-bar-fill"></div></div><em id="rim-bar1-val">0%</em></div>
+              <div class="rim-bar-row"><span id="rim-bar2-label">CONTRACT</span><div class="rim-bar-track"><div id="rim-bar2-fill" class="rim-bar-fill secondary"></div></div><em id="rim-bar2-val">—</em></div>
+            </div>
+          </section>
+
         </div>
 
         <section id="topbar" class="hud-card">
@@ -90,6 +109,11 @@
             <span class="tiny-label">LOCATION</span>
             <strong id="area-name">GROUND FLOOR</strong>
           </div>
+          <div class="topbar-divider rim-only"></div>
+          <div class="room-block rim-clock-block">
+            <span class="tiny-label">TIME</span>
+            <strong id="rim-clock">DAY 1 · 09:00</strong>
+          </div>
           <button id="copy-invite-btn" class="icon-btn" type="button" title="Copy invite link">COPY LINK</button>
           <button id="camera-cycle-btn" class="icon-btn camera-btn" type="button" title="Camera view: Chase (C)" aria-label="Camera view Chase — switch camera view">
             <span aria-hidden="true">📷</span> <span id="camera-cycle-label">CHASE</span>
@@ -103,6 +127,14 @@
         <div id="spotted-banner" class="hidden">SPOTTED <span>break line of sight!</span></div>
 
         <div id="right-stack" class="hud-col">
+          <section id="rim-alerts-card" class="hud-card rim-only">
+            <div class="panel-summary rim-card-head">
+              <span class="summary-pill alert-mini-pill" aria-hidden="true">!</span>
+              <span class="summary-text">ALERTS</span>
+            </div>
+            <div id="rim-alert-list" class="rim-alert-list"></div>
+          </section>
+
           <section id="cash-card" class="hud-card">
             <button class="panel-toggle" type="button" data-panel-toggle="cash" aria-expanded="true" aria-controls="cash-body" aria-label="Collapse cash panel" title="Collapse cash panel">▾</button>
             <div class="panel-summary">
@@ -125,6 +157,15 @@
               <canvas id="minimap" aria-label="Office minimap"></canvas>
             </div>
           </aside>
+        </div>
+
+        <div id="rim-colonist-bar" class="rim-colonist-bar rim-only" role="list" aria-label="Agents on this floor"></div>
+
+        <div id="rim-command-bar" class="rim-command-bar rim-only" role="toolbar" aria-label="Command bar">
+          <button id="rim-cmd-missions" class="rim-cmd" type="button" title="Mission board (M)"><span class="rim-cmd-ico">▤</span><span>Missions</span><kbd>M</kbd></button>
+          <button id="rim-cmd-dossier" class="rim-cmd" type="button" title="Dossier (I)"><span class="rim-cmd-ico">▣</span><span>Dossier</span><kbd>I</kbd></button>
+          <button id="rim-cmd-recenter" class="rim-cmd" type="button" title="Recenter camera (R)"><span class="rim-cmd-ico">◎</span><span>Recenter</span><kbd>R</kbd></button>
+          <button id="rim-cmd-settings" class="rim-cmd" type="button" title="Settings"><span class="rim-cmd-ico">⚙</span><span>Settings</span></button>
         </div>
 
         <div id="interact-hint" class="hidden"><kbd id="interact-key">E</kbd><span id="interact-text">Interact</span></div>
@@ -164,7 +205,7 @@
       <!-- ============================== TOUCH TUTORIAL ============================== -->
       <div id="touch-tutorial" class="hidden" role="note" aria-label="Touch controls tutorial">
         <b>TOUCH CONTROLS</b>
-        <span>Left thumb: move. Drag the right side: orbit the camera. Pinch: zoom. Double-tap the right side or tap 🎯 to recenter.</span>
+        <span>Left thumb: move. Drag the right side: pan / orbit the view. Pinch: zoom. Tap a pawn to inspect. Double-tap the right side or tap 🎯 to recenter.</span>
         <button id="touch-tutorial-close" type="button">GOT IT</button>
       </div>
 
@@ -355,6 +396,13 @@
                 <option value="1.15">Large</option>
               </select>
             </label>
+            <label class="settings-row" for="set-renderer">
+              <span class="settings-copy"><b>View style</b><small>RimWorld-style top-down 2D, or the original 3D office</small></span>
+              <select id="set-renderer">
+                <option value="rim">Rim-style 2D</option>
+                <option value="classic">Classic 3D</option>
+              </select>
+            </label>
             <label class="settings-row" for="set-quality">
               <span class="settings-copy"><b>Graphics quality</b><small>Low drops ink outlines and resolution for slower phones</small></span>
               <select id="set-quality">
@@ -364,7 +412,7 @@
               </select>
             </label>
           </div>
-          <p class="settings-foot">Changes save automatically. Touch: left stick moves, drag the right side to orbit, pinch to zoom, double-tap right side or tap 🎯 to recenter.</p>
+          <p class="settings-foot">Changes save automatically. Touch: left stick moves, drag the right side to pan, pinch to zoom, tap a pawn to inspect, double-tap right side or tap 🎯 to recenter.</p>
         </div>
       </div>
 
@@ -378,9 +426,9 @@
               <h1>HOSTILE<br /><em>TAKEOVER</em></h1>
             </div>
           </div>
-          <p class="tagline">The office is a battlefield. Mind the carpet.</p>
+          <p class="tagline">The office is a colony sim now. Mind the carpet.</p>
           <div class="feature-pills">
-            <span>ONLINE CO-OP · UP TO 8</span><span>5 MISSIONS · 5 FLOORS + GROUNDS</span><span>DESKTOP + MOBILE CROSSPLAY</span><span>CARTOON STEALTH</span>
+            <span>ONLINE CO-OP · UP TO 8</span><span>5 MISSIONS · 5 FLOORS + GROUNDS</span><span>DESKTOP + MOBILE CROSSPLAY</span><span>RIM-STYLE TOP-DOWN</span>
           </div>
 
           <form id="join-form" autocomplete="off">
@@ -433,7 +481,7 @@
           <div class="menu-foot">
             <button type="button" id="menu-mute-btn" class="sound-toggle">SOUND: ON</button>
             <button type="button" id="menu-settings-btn" class="sound-toggle">SETTINGS</button>
-            <span>Keys: WASD move (camera-relative) · Shift crouch · Space sprint · E interact / duct · F steal keys / unlock · B bribe · Q burner · M missions · I dossier · C camera · R recenter · wheel zoom · H hide HUD<br />Phones: left stick to move · drag right side to orbit · pinch to zoom · double-tap right side to recenter (🎯) · multi-touch buttons.</span>
+            <span>Keys: WASD move · Shift crouch · Space sprint · E interact / duct · F steal keys / unlock · B bribe · Q burner · M missions · I dossier · C camera preset · R recenter · wheel zoom · H hide HUD · click a pawn to inspect<br />Phones: left stick to move · drag right side to pan · pinch to zoom · tap a pawn to inspect · double-tap right side to recenter (🎯) · multi-touch buttons.</span>
           </div>
         </div>
         <div class="menu-side-note">ALL EMPLOYEES MUST WASH HANDS<br />AND SIGN A NON-DISCLOSURE AGREEMENT</div>

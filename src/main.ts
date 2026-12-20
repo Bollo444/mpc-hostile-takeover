@@ -58,6 +58,7 @@ import { Minimap } from './game/minimap';
 import { CAMERA_MODES, GameView, type CameraModeId, type QualityMode } from './game/scene';
 import { EdgeIndicators, type IndicatorItem } from './game/indicators';
 import { VisionCone } from './game/vision';
+import { RimWorld2DRenderer, type RimActor, type RimClue, type RimSceneState } from './game/rim2d';
 
 // ------------------------------------------------------------------ DOM refs
 
@@ -68,6 +69,8 @@ function $<T extends HTMLElement>(id: string): T {
 }
 
 const canvas = $<HTMLCanvasElement>('game-canvas');
+const rimCanvas = $<HTMLCanvasElement>('rim-canvas');
+const rimTooltip = $('rim-tooltip');
 const appEl = $('app');
 const labelsRoot = $('labels');
 
@@ -226,10 +229,34 @@ const toastIcon = $('toast-icon');
 const toastText = $('toast-text');
 const muteFab = $<HTMLButtonElement>('mute-btn');
 const panelToggleBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-panel-toggle]'));
+const rimClock = $('rim-clock');
+const rimColonistBar = $('rim-colonist-bar');
+const rimCommandBar = $('rim-command-bar');
+const rimAlertsCard = $('rim-alerts-card');
+const rimAlertList = $('rim-alert-list');
+const rimInspectCard = $('rim-inspect-card');
+const rimPortrait = $<HTMLCanvasElement>('rim-portrait');
+const rimInspectFaction = $('rim-inspect-faction');
+const rimInspectName = $('rim-inspect-name');
+const rimInspectRole = $('rim-inspect-role');
+const rimInspectStatus = $('rim-inspect-status');
+const rimInspectDetail = $('rim-inspect-detail');
+const rimBar1Label = $('rim-bar1-label');
+const rimBar1Fill = $('rim-bar1-fill');
+const rimBar1Val = $('rim-bar1-val');
+const rimBar2Label = $('rim-bar2-label');
+const rimBar2Fill = $('rim-bar2-fill');
+const rimBar2Val = $('rim-bar2-val');
+const rimCmdMissions = $<HTMLButtonElement>('rim-cmd-missions');
+const rimCmdDossier = $<HTMLButtonElement>('rim-cmd-dossier');
+const rimCmdRecenter = $<HTMLButtonElement>('rim-cmd-recenter');
+const rimCmdSettings = $<HTMLButtonElement>('rim-cmd-settings');
+const setRenderer = $<HTMLSelectElement>('set-renderer');
 
 // ------------------------------------------------------------------ engines
 
 const view = new GameView(canvas);
+const rim = new RimWorld2DRenderer(rimCanvas);
 const labels = new LabelLayer(labelsRoot);
 const minimap = new Minimap(minimapCanvas);
 const audio = new AudioEngine();
@@ -363,6 +390,10 @@ const panelCollapsed: Record<HudPanelId, boolean> = { objective: false, alert: f
 let hudMinimal = false;
 let cameraModeId: CameraModeId = 'chase';
 const menuCameraBtns: HTMLButtonElement[] = [];
+let selectedRimKey: string | null = null;
+let hoverRimKey: string | null = null;
+let rimPointerX = 0;
+let rimPointerY = 0;
 
 const ZERO_INPUT: ClientInput = { dx: 0, dz: 0, crouch: false, sprint: false };
 
@@ -376,7 +407,7 @@ function setCurrentArea(area: AreaId, resetFollow = true): void {
     moveBasis.active = false;
     keys.clear();
     const s = myId ? playerViews.get(myId) : null;
-    view.resetFollow(s?.tyaw ?? Math.PI);
+    view.resetFollow(isRimMode() ? Math.PI : (s?.tyaw ?? Math.PI));
   }
 }
 
@@ -581,6 +612,7 @@ touchLookZone.addEventListener('pointermove', (e) => {
   const dx = e.clientX - prev.x;
   const dy = e.clientY - prev.y;
   lookMoved += Math.hypot(dx, dy);
+  if (isRimMode()) rim.panBy(dx, dy);
   view.orbitBy(dx, dy);
 });
 
@@ -601,6 +633,11 @@ const endLook = (e: PointerEvent): void => {
     lastLookTapAt = now;
     lastLookTapX = e.clientX;
     lastLookTapY = e.clientY;
+    if (isRimMode() && joined) {
+      const hit = rim.pickActor(e.clientX, e.clientY);
+      if (hit) selectRimActor(hit);
+      else selectRimActor(myId ? `p:${myId}` : null);
+    }
   }
 };
 touchLookZone.addEventListener('pointerup', endLook);
@@ -919,7 +956,7 @@ function setBasementVisual(active: boolean): void {
       s.rig.root.scale.setScalar(0.88);
       s.rig.root.visible = true;
     }
-    view.resetFollow(s ? s.tyaw : Math.PI);
+    view.resetFollow(isRimMode() ? Math.PI : (s ? s.tyaw : Math.PI));
   }
 }
 
@@ -955,6 +992,9 @@ function applyWelcome(msg: Extract<ServerMessage, { type: 'welcome' }>): void {
   lastEscapeAction = null;
   barkLabels.clear();
   selectedAgentId = msg.agentId;
+  selectedRimKey = `p:${msg.id}`;
+  hoverRimKey = null;
+  rim.recenter();
   renderAgentSelection();
 
   for (const pv of playerViews.values()) view.scene.remove(pv.rig.root);
@@ -1064,7 +1104,7 @@ function applyState(msg: StateMessage): void {
       me.z = me.tz;
       me.yaw = me.tyaw;
     }
-    view.resetFollow(me?.tyaw ?? Math.PI);
+    view.resetFollow(isRimMode() ? Math.PI : (me?.tyaw ?? Math.PI));
   }
   if (me) {
     const err = Math.hypot(me.x - me.tx, me.z - me.tz);
@@ -1141,7 +1181,10 @@ function handleEvent(ev: GameEvent): void {
       const def = npcDefById(ev.npcId);
       const name = def?.name ?? 'A coworker';
       const mine = ev.byId === myId;
-      if (ev.area === currentArea) view.fx.eliminate(ev.x, ev.z, mine);
+      if (ev.area === currentArea) {
+        view.fx.eliminate(ev.x, ev.z, mine);
+        rim.effectEliminate(ev.x, ev.z, mine);
+      }
       if (mine) {
         audio.play('eliminate');
         view.addShake(0.24);
@@ -1164,7 +1207,10 @@ function handleEvent(ev: GameEvent): void {
     }
     case 'catch': {
       const mine = ev.playerId === myId;
-      if (ev.area === currentArea) view.fx.caught(ev.x, ev.z);
+      if (ev.area === currentArea) {
+        view.fx.caught(ev.x, ev.z);
+        rim.effectCaught(ev.x, ev.z);
+      }
       if (mine) {
         audio.play('caught');
         view.addShake(ev.mode === 'arrested' ? 0.55 : 0.3);
@@ -1219,7 +1265,10 @@ function handleEvent(ev: GameEvent): void {
       const pv = playerViews.get(ev.playerId);
       const x = pv?.x ?? EXTRACT_CENTER.x;
       const z = pv?.z ?? EXTRACT_CENTER.z;
-      if (!pv || pv.area === currentArea) view.fx.contract(x, z, formatMoney(ev.payout.total));
+      if (!pv || pv.area === currentArea) {
+        view.fx.contract(x, z, formatMoney(ev.payout.total));
+        rim.effectContract(x, z, formatMoney(ev.payout.total));
+      }
       pushFeed('💰', `<b>${escapeHtml(ev.name)}</b> closed a <b>${formatMoney(ev.payout.total)}</b> contract on ${escapeHtml(ev.targetName)}.`, 'success');
       if (!mine) {
         audio.play('notice');
@@ -1340,6 +1389,10 @@ function leaveToMenu(reason: string): void {
   joined = false;
   connecting = false;
   myId = null;
+  selectedRimKey = null;
+  hoverRimKey = null;
+  rimTooltip.classList.add('hidden');
+  rim.recenter();
   resultOpen = false;
   resultFailed = false;
   openedResultSeq = 0;
@@ -1470,6 +1523,8 @@ function writeStored(key: string, value: string): void {
 
 // --------------------------------------------------------------- settings
 
+type RendererMode = 'rim' | 'classic';
+
 interface GameSettings {
   sensitivity: number;
   invertY: boolean;
@@ -1477,6 +1532,7 @@ interface GameSettings {
   leftHanded: boolean;
   hudScale: number;
   quality: QualityMode;
+  renderer: RendererMode;
 }
 
 function clampNumber(value: number, lo: number, hi: number, fallback: number): number {
@@ -1487,6 +1543,7 @@ function clampNumber(value: number, lo: number, hi: number, fallback: number): n
 function loadSettings(): GameSettings {
   const rawQuality = readStored('mpc-set-quality');
   const quality: QualityMode = rawQuality === 'high' || rawQuality === 'low' || rawQuality === 'auto' ? rawQuality : 'auto';
+  const renderer: RendererMode = readStored('mpc-set-renderer') === 'classic' ? 'classic' : 'rim';
   return {
     sensitivity: clampNumber(Number.parseFloat(readStored('mpc-set-sensitivity') ?? '1'), 0.4, 2, 1),
     invertY: readStored('mpc-set-invert') === '1',
@@ -1494,6 +1551,7 @@ function loadSettings(): GameSettings {
     leftHanded: readStored('mpc-set-lefty') === '1',
     hudScale: clampNumber(Number.parseFloat(readStored('mpc-set-hudscale') ?? '1'), 0.85, 1.15, 1),
     quality,
+    renderer,
   };
 }
 
@@ -1508,6 +1566,21 @@ function syncSettingsUi(): void {
   setLefty.checked = settings.leftHanded;
   setHudScale.value = String(settings.hudScale);
   setQuality.value = settings.quality;
+  setRenderer.value = settings.renderer;
+}
+
+function isRimMode(): boolean {
+  return settings.renderer !== 'classic';
+}
+
+function syncRendererUi(): void {
+  const rimOn = isRimMode();
+  appEl.classList.toggle('rim-2d', rimOn);
+  rimCanvas.classList.toggle('hidden', !rimOn);
+  view.setRenderEnabled(!rimOn);
+  rimTooltip.classList.add('hidden');
+  hoverRimKey = null;
+  if (rimOn) rim.resize();
 }
 
 function applySettings(): void {
@@ -1517,6 +1590,7 @@ function applySettings(): void {
   appEl.classList.toggle('left-handed', settings.leftHanded);
   appEl.style.setProperty('--hud-zoom', String(settings.hudScale));
   view.setQualityMode(settings.quality);
+  syncRendererUi();
   resetFpsGovernor();
   syncSettingsUi();
 }
@@ -1542,8 +1616,9 @@ function closeSettings(): void {
 
 function recenterCamera(announce = false): void {
   const self = myId ? playerViews.get(myId) : null;
-  view.recenter(self?.yaw ?? view.cameraYaw);
-  if (announce) showToast('Camera recentered behind you.', '🎯', 1400);
+  view.recenter(isRimMode() ? Math.PI : (self?.yaw ?? view.cameraYaw));
+  rim.recenter();
+  if (announce) showToast(isRimMode() ? 'Camera recentered on your agent.' : 'Camera recentered behind you.', '🎯', 1400);
 }
 
 function hideTouchTutorial(persist = true): void {
@@ -1940,7 +2015,7 @@ function readInput(): ClientInput {
   // Always camera-relative against the *current* view yaw. The camera only moves when the
   // player explicitly orbits/zooms/recenters (or opts into auto-follow), so stick direction
   // stays stable and matches what is on screen.
-  const yaw = view.cameraYaw;
+  const yaw = isRimMode() ? Math.PI : view.cameraYaw;
   moveBasis.active = true;
   moveBasis.yaw = yaw;
   moveBasis.keySig = DIRECTION_KEYS.filter((code) => keys.has(code)).join(',');
@@ -2105,7 +2180,10 @@ window.addEventListener('wheel', (event) => {
   view.zoomBy(event.deltaY > 0 ? 0.065 : -0.065);
 }, { passive: false });
 
-window.addEventListener('resize', () => view.resize());
+window.addEventListener('resize', () => {
+  view.resize();
+  rim.resize();
+});
 
 // ----------------------------------------------------------------- UI events
 
@@ -2209,6 +2287,14 @@ setHudScale.addEventListener('change', () => {
   settings.hudScale = clampNumber(Number.parseFloat(setHudScale.value), 0.85, 1.15, 1);
   appEl.style.setProperty('--hud-zoom', String(settings.hudScale));
   writeStored('mpc-set-hudscale', String(settings.hudScale));
+});
+setRenderer.addEventListener('change', () => {
+  settings.renderer = setRenderer.value === 'classic' ? 'classic' : 'rim';
+  writeStored('mpc-set-renderer', settings.renderer);
+  syncRendererUi();
+  resetFpsGovernor();
+  audio.unlock();
+  audio.play('click');
 });
 setQuality.addEventListener('change', () => {
   const next = setQuality.value;
@@ -2388,7 +2474,7 @@ function updateGame(dt: number, rawDt: number = dt): void {
     n.yaw = lerpAngle(n.yaw, n.tyaw, aNpc);
     n.rig.root.position.set(n.x, 0, n.z);
     n.rig.root.rotation.y = n.yaw;
-    n.rig.update(dt, { moving: joined && n.moving, time: clientTime });
+    if (!isRimMode()) n.rig.update(dt, { moving: joined && n.moving, time: clientTime });
   }
 
   const aGuard = 1 - Math.exp(-dt * 12);
@@ -2402,8 +2488,10 @@ function updateGame(dt: number, rawDt: number = dt): void {
     g.moving = joined && speed > 0.55;
     g.rig.root.position.set(g.x, 0, g.z);
     g.rig.root.rotation.y = g.yaw;
-    g.rig.update(dt, { moving: g.moving, sprint: g.state === 'chase', time: clientTime });
-    g.cone.update(g.x, g.z, g.yaw, g.state, dt);
+    if (!isRimMode()) {
+      g.rig.update(dt, { moving: g.moving, sprint: g.state === 'chase', time: clientTime });
+      g.cone.update(g.x, g.z, g.yaw, g.state, dt);
+    }
   }
 
   const self = myId ? playerViews.get(myId) ?? null : null;
@@ -2422,7 +2510,7 @@ function updateGame(dt: number, rawDt: number = dt): void {
     pv.yaw = lerpAngle(pv.yaw, pv.tyaw, aRemote);
     pv.rig.root.position.set(pv.x, 0, pv.z);
     pv.rig.root.rotation.y = pv.yaw;
-    pv.rig.update(dt, { moving: pv.netMoving, sprint: pv.sprint, crouch: pv.crouch, time: clientTime });
+    if (!isRimMode()) pv.rig.update(dt, { moving: pv.netMoving, sprint: pv.sprint, crouch: pv.crouch, time: clientTime });
   }
 
   // local player: immediate client-side prediction with the shared collision grid
@@ -2473,18 +2561,20 @@ function updateGame(dt: number, rawDt: number = dt): void {
       self.rig.root.position.set(pose.x, 0, pose.z);
       self.rig.root.rotation.y = pose.yaw;
       self.rig.root.scale.setScalar(pose.scale);
-      self.rig.update(dt, { moving: false, time: clientTime });
+      if (!isRimMode()) self.rig.update(dt, { moving: false, time: clientTime });
     } else {
       basementFocus = null;
       self.rig.root.position.set(self.x, 0, self.z);
       self.rig.root.rotation.y = self.yaw;
       self.rig.root.scale.setScalar(0.88);
-      self.rig.update(dt, {
-        moving: active && self.selfMoving,
-        sprint: active && input.sprint,
-        crouch: active && input.crouch,
-        time: clientTime,
-      });
+      if (!isRimMode()) {
+        self.rig.update(dt, {
+          moving: active && self.selfMoving,
+          sprint: active && input.sprint,
+          crouch: active && input.crouch,
+          time: clientTime,
+        });
+      }
     }
   }
 
@@ -2524,7 +2614,7 @@ function updateGame(dt: number, rawDt: number = dt): void {
     basementGuardRig.root.visible = true;
     basementGuardRig.root.position.set(gx, Math.max(0, bounce), gz);
     basementGuardRig.root.rotation.y = basementGuardYaw;
-    basementGuardRig.update(dt, { moving: false, sprint: mood === 'watching' || mood === 'shakedown', time: clientTime });
+    if (!isRimMode()) basementGuardRig.update(dt, { moving: false, sprint: mood === 'watching' || mood === 'shakedown', time: clientTime });
     tonyKeyRing.visible = !!jail && jail.phase === 'cell' && !jail.hasKey && mood !== 'shakedown';
     const doorOpen =
       jail && (jail.action === 'key' || jail.action === 'phone' || jail.action === 'bribe') ? jail.actionProgress : 0;
@@ -2811,7 +2901,8 @@ function updateLabels(): void {
     });
   }
 
-  labels.update(view.camera, specs, w, h);
+  if (isRimMode()) labels.updateProjected((x, y, z) => rim.projectPoint(x, y, z), specs, w, h);
+  else labels.update(view.camera, specs, w, h);
 }
 
 function updateEdgeIndicators(): void {
@@ -2901,7 +2992,8 @@ function updateEdgeIndicators(): void {
       ? { top: 58, right: 26, bottom: 150, left: 26 }
       : { top: 96, right: 28, bottom: 168, left: 28 }
     : { top: 70, right: 40, bottom: 60, left: 40 };
-  edgeIndicators.update(view.camera, items, window.innerWidth, window.innerHeight, pad);
+  if (isRimMode()) edgeIndicators.updateProjected((x, z) => rim.projectRaw(x, z), items, window.innerWidth, window.innerHeight, pad);
+  else edgeIndicators.update(view.camera, items, window.innerWidth, window.innerHeight, pad);
 }
 
 const PHONE_DIR_ICON: Record<PhoneDir, string> = { up: '↑', down: '↓', left: '←', right: '→' };
@@ -3158,6 +3250,489 @@ function updateJailUi(jail: PrivateState['jail']): void {
     setText(jailBark, freshBark ? `Big Tony: “${freshBark}”` : checkActive ? 'Tap ACT NATURAL now — the escape is paused!' : meta.idleBark);
   }
 }
+
+
+// ------------------------------------------------------------------ Rim 2D UI
+
+function selectRimActor(key: string | null): void {
+  if (key === selectedRimKey) return;
+  selectedRimKey = key;
+  audio.unlock();
+  audio.play('click');
+}
+
+function buildRimScene(): RimSceneState {
+  const targetId = privateState?.contract.state === 'active' ? privateState.contract.targetId : null;
+  const actors: RimActor[] = [];
+  let clues: RimClue[] = [];
+  if (basementActive) {
+    const self = myId ? playerViews.get(myId) : null;
+    if (self && basementFocus) {
+      actors.push({
+        key: `p:${self.id}`,
+        kind: 'player',
+        id: self.id,
+        name: self.name,
+        x: basementFocus.x,
+        z: basementFocus.z,
+        yaw: basementFocus.yaw,
+        area: currentArea,
+        moving: false,
+        crouch: true,
+        isSelf: true,
+        agentId: self.agentId,
+        color: self.color,
+      });
+    }
+    const gp = basementGuardRig.root.position;
+    const mood = privateState?.jail.guardMood ?? 'calm';
+    actors.push({
+      key: 'g:tony',
+      kind: 'guard',
+      id: 'tony',
+      name: 'Big Tony',
+      x: gp.x,
+      z: gp.z,
+      yaw: basementGuardYaw,
+      area: currentArea,
+      moving: false,
+      state: mood === 'watching' || mood === 'shakedown' ? 'chase' : mood === 'suspicious' ? 'suspicious' : 'patrol',
+      bulky: true,
+      mood,
+    });
+  } else {
+    for (const pv of playerViews.values()) {
+      if (pv.area !== currentArea || pv.jailed) continue;
+      const isSelf = pv.id === myId;
+      actors.push({
+        key: `p:${pv.id}`,
+        kind: 'player',
+        id: pv.id,
+        name: pv.name,
+        x: pv.x,
+        z: pv.z,
+        yaw: pv.yaw,
+        area: pv.area,
+        moving: isSelf ? pv.selfMoving : pv.netMoving,
+        crouch: isSelf ? pv.animCrouch : pv.crouch,
+        sprint: isSelf ? keys.has('Space') && !pv.animCrouch : pv.sprint,
+        isSelf,
+        agentId: pv.agentId,
+        color: pv.color,
+      });
+    }
+    for (const n of npcViews.values()) {
+      if (!n.alive || n.area !== currentArea) continue;
+      actors.push({
+        key: `n:${n.def.id}`,
+        kind: 'npc',
+        id: n.def.id,
+        name: n.def.name,
+        x: n.x,
+        z: n.z,
+        yaw: n.yaw,
+        area: n.area,
+        moving: joined && n.moving,
+        isTarget: n.def.id === targetId,
+      });
+    }
+    for (const g of guardViews.values()) {
+      if (g.area !== currentArea) continue;
+      actors.push({
+        key: `g:${g.def.id}`,
+        kind: 'guard',
+        id: g.def.id,
+        name: g.def.name,
+        x: g.x,
+        z: g.z,
+        yaw: g.yaw,
+        area: g.area,
+        moving: g.moving,
+        state: g.state,
+        bulky: g.bulky,
+      });
+    }
+    const c = privateState?.contract;
+    if (c && c.state === 'active') {
+      clues = c.clues
+        .filter((cl) => cl.area === currentArea)
+        .map((cl) => ({ id: cl.id, x: cl.x, z: cl.z, label: cl.label, collected: cl.collected }));
+    }
+  }
+  return {
+    area: currentArea,
+    menu: view.menuMode,
+    basement: basementActive,
+    selfId: myId,
+    selectedKey: selectedRimKey,
+    hoverKey: hoverRimKey,
+    targetId,
+    contractState: privateState?.contract.state ?? 'closed',
+    hasId: !!privateState?.hasId,
+    lobbyAccess: !!privateState?.lobbyAccess,
+    clues,
+    actors,
+    cameraZoom: view.cameraZoom,
+    basementFocus: basementActive && basementFocus ? { x: basementFocus.x, z: basementFocus.z } : null,
+    jailMood: privateState?.jail.guardMood,
+    time: clientTime,
+    dt: 0,
+  };
+}
+
+interface RimInspectInfo {
+  faction: string;
+  name: string;
+  role: string;
+  status: string;
+  tone: 'calm' | 'warn' | 'danger' | 'good';
+  detail: string;
+  bar1Label: string;
+  bar1Pct: number;
+  bar1Val: string;
+  bar2Label: string;
+  bar2Pct: number;
+  bar2Val: string;
+}
+
+function rimContractPct(state: string): { pct: number; label: string } {
+  if (state === 'exfil') return { pct: 82, label: 'EXFIL' };
+  if (state === 'closed') return { pct: 100, label: 'CLOSED' };
+  if (state === 'failed') return { pct: 8, label: 'FAILED' };
+  return { pct: 42, label: 'ACTIVE' };
+}
+
+function rimInspectInfoFor(actor: RimActor, scene: RimSceneState): RimInspectInfo {
+  const self = scene.actors.find((a) => a.isSelf);
+  const dist = self ? Math.hypot(actor.x - self.x, actor.z - self.z) : 0;
+  const c = privateState?.contract;
+  const targetDef = c?.targetId ? npcDefById(c.targetId) : undefined;
+
+  if (actor.kind === 'guard') {
+    const gdef = GUARD_DEFS.find((g) => g.id === actor.id);
+    if (scene.basement || actor.mood) {
+      const mood = actor.mood ?? 'calm';
+      const jail = privateState?.jail;
+      const status =
+        mood === 'watching'
+          ? 'WATCHING YOU'
+          : mood === 'shakedown'
+            ? 'SHAKEDOWN'
+            : mood === 'suspicious'
+              ? 'SUSPICIOUS'
+              : mood === 'asleep'
+                ? 'ASLEEP'
+                : 'CALM';
+      const detail =
+        mood === 'watching'
+          ? 'Big Tony is staring right at the cell. Act natural when he checks in — or wait for him to settle.'
+          : mood === 'shakedown'
+            ? 'Big Tony is tearing the cell apart. Sit tight and don’t give anything away.'
+            : mood === 'suspicious'
+              ? 'Big Tony is getting curious. Keep your escape quiet or distract him.'
+              : mood === 'asleep'
+                ? 'Big Tony is asleep. His keys are within reach while he snores.'
+                : 'Big Tony is half-watching the cell and working through his donuts.';
+      const pct = Math.round(clampNumber(jail?.suspicion ?? 0, 0, 100, 0));
+      return {
+        faction: 'SECURITY · HOLDING CELL B-2',
+        name: actor.name,
+        role: 'Cell guard · Synergy Security',
+        status,
+        tone: mood === 'watching' || mood === 'shakedown' ? 'danger' : mood === 'suspicious' ? 'warn' : 'calm',
+        detail,
+        bar1Label: 'SUSPICION',
+        bar1Pct: pct,
+        bar1Val: `${pct}%`,
+        bar2Label: 'ESCAPE',
+        bar2Pct: jail ? Math.round(clampNumber(jail.actionProgress, 0, 1, 0) * 100) : 0,
+        bar2Val: jail?.action ? jail.action.toUpperCase() : '—',
+      };
+    }
+    const state = actor.state ?? 'patrol';
+    const status = state === 'chase' ? 'CHASING' : state === 'suspicious' ? 'SUSPICIOUS' : 'PATROLLING';
+    return {
+      faction: 'SYNERGY SECURITY',
+      name: actor.name,
+      role: gdef ? `Security officer · ${areaDef(actor.area).shortName}` : 'Security officer',
+      status,
+      tone: state === 'chase' ? 'danger' : state === 'suspicious' ? 'warn' : 'calm',
+      detail:
+        state === 'chase'
+          ? 'Sight cone is red-hot. Break line of sight behind a wall or desk, crouch, and wait for the chase to drop.'
+          : state === 'suspicious'
+            ? 'Security is getting curious. Slip out of the amber cone before the meter fills.'
+            : 'Patrol sight cone. Crouching scales down how quickly you are noticed — walls and tall desks block sight entirely.',
+      bar1Label: 'ALERT',
+      bar1Pct: state === 'chase' ? 100 : state === 'suspicious' ? 55 : 6,
+      bar1Val: status,
+      bar2Label: 'DISTANCE',
+      bar2Pct: Math.round(Math.max(0, Math.min(1, 1 - dist / 24)) * 100),
+      bar2Val: `${Math.round(dist)}m`,
+    };
+  }
+
+  if (actor.kind === 'npc') {
+    const def = npcDefById(actor.id);
+    const role = def?.role ?? actor.name;
+    if (actor.isTarget) {
+      return {
+        faction: 'TARGET · SYNERGY STAFF',
+        name: actor.name,
+        role: role,
+        status: 'MARKED FOR REMOVAL',
+        tone: 'danger',
+        detail: def?.sin ? `The sin: ${def.sin}` : def?.bio ?? 'The contract target. Get close and eliminate.',
+        bar1Label: 'DISTANCE',
+        bar1Pct: Math.round(Math.max(0, Math.min(1, 1 - dist / 20)) * 100),
+        bar1Val: `${Math.round(dist)}m`,
+        bar2Label: 'CONTRACT',
+        bar2Pct: c ? rimContractPct(c.state).pct : 0,
+        bar2Val: c ? rimContractPct(c.state).label : '—',
+      };
+    }
+    return {
+      faction: 'SYNERGY STAFF',
+      name: actor.name,
+      role,
+      status: actor.moving ? 'ON THE MOVE' : 'AT THEIR DESK',
+      tone: 'calm',
+      detail: def?.bio ?? 'A Synergy Dynamics employee going about their day. Stay out of the guards’ sight cones.',
+      bar1Label: 'DISTANCE',
+      bar1Pct: Math.round(Math.max(0, Math.min(1, 1 - dist / 20)) * 100),
+      bar1Val: `${Math.round(dist)}m`,
+      bar2Label: 'ROLE',
+      bar2Pct: 35,
+      bar2Val: 'CIVILIAN',
+    };
+  }
+
+  const agent = agentDefById(actor.agentId ?? privateState?.agentId ?? selectedAgentId);
+  const role = agent?.role ?? 'Operative';
+  const isSelf = !!actor.isSelf;
+  const status = actor.crouch ? 'CROUCHING' : actor.sprint ? 'SPRINTING' : actor.moving ? 'MOVING' : 'IDLE';
+  const heat = Math.round(clampNumber(privateState?.heat ?? 0, 0, 1, 0) * 100);
+  let detail = agent?.backstory ?? 'A rogue Synergy operative.';
+  let stateLabel = c ? rimContractPct(c.state).label : 'IDLE';
+  let statePct = c ? rimContractPct(c.state).pct : 0;
+  if (isSelf && c) {
+    if (!privateState?.lobbyAccess && currentArea === 'ground' && c.state !== 'exfil' && c.state !== 'closed' && c.state !== 'failed') {
+      detail = privateState?.hasId
+        ? 'Badge printed. Head to the lobby turnstile and scan your ID to get through security.'
+        : 'No contractor badge. Print one at the badge kiosk in the lobby before scanning the turnstile.';
+    } else if (c.state === 'active' && c.mystery && !c.targetId) {
+      detail = `Cold-case contract: read yellow clues to identify the target (${c.cluesFound}/${c.cluesTotal} found).`;
+    } else if (c.state === 'active' && targetDef) {
+      detail =
+        targetDef.area === currentArea
+          ? `Target on this floor: ${targetDef.name} (${targetDef.role}). Get close and press E to eliminate.`
+          : `Target ${targetDef.name} is on ${areaDef(targetDef.area).shortName}. Take an elevator from the lobby.`;
+    } else if (c.state === 'exfil') {
+      detail = 'Target is off the org chart. Reach the green extraction elevator in the Ground Floor lobby and cash out.';
+    } else if (c.state === 'failed') {
+      detail = 'Mission failed — security called 911. Open the Mission Board and pick a new contract.';
+    } else if (c.state === 'closed') {
+      detail = 'Contract closed. Open the Mission Board to pick your next mission.';
+    }
+    if (c.mystery && c.state === 'active') {
+      stateLabel = `${c.cluesFound}/${c.cluesTotal} CLUES`;
+      statePct = Math.round((c.cluesFound / Math.max(1, c.cluesTotal)) * 100);
+    }
+  } else if (!isSelf) {
+    detail = `Co-op agent · ${actor.moving ? 'moving through the office' : 'holding position'}. ${dist.toFixed(0)}m away.`;
+    stateLabel = 'CO-OP';
+    statePct = 100;
+  }
+  const jailed = !!privateState && privateState.jail.phase !== 'none' && isSelf;
+  return {
+    faction: isSelf ? 'YOUR AGENT' : 'CO-OP AGENT',
+    name: isSelf ? actor.name : actor.name,
+    role,
+    status: jailed ? 'LOCKED UP' : status,
+    tone: jailed ? 'danger' : actor.crouch ? 'good' : status === 'SPRINTING' || status === 'MOVING' ? 'warn' : 'calm',
+    detail,
+    bar1Label: isSelf ? 'DETECTION' : 'STATUS',
+    bar1Pct: isSelf ? heat : actor.moving ? 80 : 35,
+    bar1Val: isSelf ? `${heat}%` : actor.moving ? 'ON FOOT' : 'READY',
+    bar2Label: isSelf ? 'CONTRACT' : 'TEAM',
+    bar2Pct: isSelf ? statePct : 100,
+    bar2Val: isSelf ? stateLabel : 'CO-OP',
+  };
+}
+
+function updateRimUi(scene: RimSceneState): void {
+  const active = joined && !!privateState && !view.menuMode;
+  const jailed = !!privateState && privateState.jail.phase !== 'none';
+  const hideChrome = !active || jailed || resultOpen || dossierOpen || missionBoardOpen || hudMinimal;
+  rimColonistBar.classList.toggle('hidden', hideChrome);
+  rimCommandBar.classList.toggle('hidden', hideChrome);
+  rimAlertsCard.classList.toggle('hidden', !active || jailed);
+  rimInspectCard.classList.toggle('hidden', !active || jailed);
+  if (!active) return;
+
+  // clock
+  const mins = Math.floor(9 * 60 + (clientTime * 1.5) % (9 * 60));
+  const clockText = `DAY 1 · ${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+  setText(rimClock, clockText);
+
+  // colonist bar (players on the current floor)
+  const roster = scene.actors.filter((a) => a.kind === 'player');
+  const rosterSig = roster
+    .map((a) => `${a.key}:${a.name}:${a.color ?? ''}:${a.key === (selectedRimKey ?? '') ? 1 : 0}:${a.isSelf ? 1 : 0}`)
+    .join('|');
+  if (rimColonistBar.dataset.sig !== rosterSig) {
+    rimColonistBar.dataset.sig = rosterSig;
+    rimColonistBar.innerHTML = roster
+      .map((a) => {
+        const selected = a.key === selectedRimKey;
+        return `<button type="button" role="listitem" class="rim-colonist${a.isSelf ? ' self' : ''}${selected ? ' selected' : ''}" data-rim-select="${escapeHtml(a.key)}" title="Inspect ${escapeHtml(a.name)}" style="--agent-color:${a.color ?? '#d6b26e'}">
+          <canvas width="64" height="64" data-portrait-key="${escapeHtml(a.key)}"></canvas>
+          <span>${a.isSelf ? 'You' : escapeHtml(a.name)}</span>
+        </button>`;
+      })
+      .join('');
+    for (const cv of rimColonistBar.querySelectorAll<HTMLCanvasElement>('canvas[data-portrait-key]')) {
+      const actor = roster.find((a) => a.key === cv.dataset.portraitKey);
+      if (actor) rim.renderPortrait(cv, actor);
+    }
+  }
+
+  // inspect pane
+  const selfActor = roster.find((a) => a.isSelf) ?? null;
+  const inspectorActor = scene.actors.find((a) => a.key === selectedRimKey) ?? selfActor ?? scene.actors[0] ?? null;
+  if (inspectorActor) {
+    const info = rimInspectInfoFor(inspectorActor, scene);
+    if (rimPortrait.dataset.key !== `${inspectorActor.key}:${inspectorActor.color ?? ''}`) {
+      rimPortrait.dataset.key = `${inspectorActor.key}:${inspectorActor.color ?? ''}`;
+      rim.renderPortrait(rimPortrait, inspectorActor);
+    }
+    setText(rimInspectFaction, info.faction);
+    setText(rimInspectName, info.name);
+    setText(rimInspectRole, info.role);
+    setText(rimInspectStatus, info.status);
+    rimInspectStatus.className = `rim-status-pill ${info.tone}`;
+    setText(rimInspectDetail, info.detail);
+    setText(rimBar1Label, info.bar1Label);
+    setText(rimBar2Label, info.bar2Label);
+    setText(rimBar1Val, info.bar1Val);
+    setText(rimBar2Val, info.bar2Val);
+    const w1 = `${Math.round(Math.max(0, Math.min(1, info.bar1Pct / 100)) * 100)}%`;
+    const w2 = `${Math.round(Math.max(0, Math.min(1, info.bar2Pct / 100)) * 100)}%`;
+    if (rimBar1Fill.style.width !== w1) rimBar1Fill.style.width = w1;
+    if (rimBar2Fill.style.width !== w2) rimBar2Fill.style.width = w2;
+  }
+
+  // alerts
+  const alerts: { icon: string; text: string; tone: string }[] = [];
+  const c = privateState?.contract;
+  if (c) {
+    if (currentArea === 'ground' && !privateState?.lobbyAccess && c.state === 'active') {
+      alerts.push(
+        privateState?.hasId
+          ? { icon: '🚧', text: 'Scan badge at lobby turnstile', tone: 'warn' }
+          : { icon: '🪪', text: 'Print contractor ID at badge kiosk', tone: 'warn' },
+      );
+    }
+    if (privateState?.chased) alerts.push({ icon: '🚨', text: 'Security is chasing you — break line of sight', tone: 'danger' });
+    else if ((privateState?.heat ?? 0) >= DETECTION.suspiciousThreshold) {
+      alerts.push({ icon: '👁', text: 'Security suspicious — get out of the cone', tone: 'warn' });
+    }
+    if (c.state === 'exfil') alerts.push({ icon: '🏃', text: 'Extraction ready — lobby elevator', tone: 'good' });
+    if (c.state === 'failed') alerts.push({ icon: '📞', text: '911 called — pick a new mission', tone: 'danger' });
+    if (c.state === 'closed') alerts.push({ icon: '✅', text: 'Contract closed — pick a mission', tone: 'good' });
+    if (c.state === 'active') {
+      if (c.mystery && !c.targetId) {
+        const here = c.clues.filter((cl) => !cl.collected && cl.area === currentArea).length;
+        alerts.push({ icon: '🔎', text: `Read clues to identify target (${c.cluesFound}/${c.cluesTotal})${here ? ` · ${here} on this floor` : ''}`, tone: 'warn' });
+      }
+      const targetDef = c.targetId ? npcDefById(c.targetId) : undefined;
+      if (targetDef) {
+        alerts.push(
+          targetDef.area === currentArea
+            ? { icon: '🎯', text: `Target on this floor: ${targetDef.name}`, tone: 'danger' }
+            : { icon: '🎯', text: `Target on ${areaDef(targetDef.area).shortName}: ${targetDef.name}`, tone: 'warn' },
+        );
+      }
+    }
+    if (alerts.length === 0) alerts.push({ icon: '◌', text: 'All quiet in the office', tone: 'calm' });
+  }
+  const alertSig = alerts.slice(0, 4).map((a) => `${a.icon}|${a.text}|${a.tone}`).join('||');
+  if (rimAlertList.dataset.sig !== alertSig) {
+    rimAlertList.dataset.sig = alertSig;
+    rimAlertList.innerHTML = alerts
+      .slice(0, 4)
+      .map((a) => `<div class="rim-alert ${a.tone}"><span class="rim-alert-ico">${a.icon}</span><span>${escapeHtml(a.text)}</span></div>`)
+      .join('');
+  }
+}
+
+function updateRimTooltip(scene: RimSceneState): void {
+  if (!isRimMode() || !joined || isTouch || view.menuMode || settingsOpen || resultOpen || dossierOpen || missionBoardOpen || !hoverRimKey) {
+    if (!rimTooltip.classList.contains('hidden')) rimTooltip.classList.add('hidden');
+    return;
+  }
+  const actor = scene.actors.find((a) => a.key === hoverRimKey);
+  if (!actor) {
+    rimTooltip.classList.add('hidden');
+    return;
+  }
+  const info = rimInspectInfoFor(actor, scene);
+  const html = `<b>${escapeHtml(info.name)}</b><span>${escapeHtml(info.role)}</span><em class="${info.tone}">${escapeHtml(info.status)}</em>`;
+  if (rimTooltip.dataset.html !== html) {
+    rimTooltip.dataset.html = html;
+    rimTooltip.innerHTML = html;
+  }
+  rimTooltip.classList.remove('hidden');
+  const x = Math.min(window.innerWidth - 190, rimPointerX + 18);
+  const y = Math.max(8, Math.min(window.innerHeight - 80, rimPointerY + 18));
+  rimTooltip.style.transform = `translate3d(${Math.max(8, x)}px, ${y}px, 0)`;
+}
+
+rimCanvas.addEventListener('mousemove', (e) => {
+  if (!isRimMode() || !joined) return;
+  rimPointerX = e.clientX;
+  rimPointerY = e.clientY;
+  hoverRimKey = rim.pickActor(e.clientX, e.clientY);
+  if (!hoverRimKey) rimTooltip.classList.add('hidden');
+});
+rimCanvas.addEventListener('mouseleave', () => {
+  hoverRimKey = null;
+  rimTooltip.classList.add('hidden');
+});
+rimCanvas.addEventListener('click', (e) => {
+  if (!isRimMode() || !joined || settingsOpen || resultOpen || dossierOpen || missionBoardOpen) return;
+  const hit = rim.pickActor(e.clientX, e.clientY);
+  selectRimActor(hit ?? (myId ? `p:${myId}` : null));
+});
+
+rimColonistBar.addEventListener('click', (e) => {
+  const target = e.target as HTMLElement | null;
+  const btn = target?.closest<HTMLButtonElement>('[data-rim-select]');
+  if (!btn) return;
+  const key = btn.dataset.rimSelect;
+  if (key) selectRimActor(key);
+});
+
+rimCmdMissions.addEventListener('click', () => {
+  audio.unlock();
+  audio.play('click');
+  openMissionBoard();
+});
+rimCmdDossier.addEventListener('click', () => {
+  audio.unlock();
+  audio.play('click');
+  toggleDossier();
+});
+rimCmdRecenter.addEventListener('click', () => {
+  audio.unlock();
+  audio.play('click');
+  recenterCamera(true);
+});
+rimCmdSettings.addEventListener('click', () => {
+  audio.unlock();
+  audio.play('click');
+  openSettings();
+});
 
 function updateHud(): void {
   if (!joined || !privateState || !lastState) return;
@@ -3478,11 +4053,17 @@ function frame(now: number): void {
     joined && !!self && !basementActive && !resultOpen && !dossierOpen && !missionBoardOpen && !settingsOpen && self.selfMoving;
   // Adaptive quality governor (auto mode only)
   updateFpsGovernor(dt);
+  const rimScene = isRimMode() ? buildRimScene() : null;
+  if (rimScene) rim.render(dt, rimScene);
   view.update(
     dt,
     joined && self ? { x: self.x, z: self.z, yaw: self.yaw, moving: activeForFollow } : null,
     basementActive && self ? basementFocus : null,
   );
+  if (rimScene) {
+    updateRimUi(rimScene);
+    updateRimTooltip(rimScene);
+  }
   updateLabels();
   updateEdgeIndicators();
   updateHud();
@@ -3583,7 +4164,14 @@ requestAnimationFrame(frame);
     x: +g.x.toFixed(1),
     z: +g.z.toFixed(1),
   })),
-  render: { calls: view.renderer.info.render.calls, triangles: view.renderer.info.render.triangles },
+  renderer: settings.renderer,
+  rim2d: { ...rim.stats },
+  rimSelected: selectedRimKey,
+  rimInspectName: rimInspectName.textContent,
+  rimAlerts: rimAlertList.children.length,
+  render: isRimMode()
+    ? { calls: rim.stats.drawCalls, triangles: rim.stats.shapes }
+    : { calls: view.renderer.info.render.calls, triangles: view.renderer.info.render.triangles },
   menuHidden: menuEl.classList.contains('hidden'),
   resultOpen,
   dossierOpen,

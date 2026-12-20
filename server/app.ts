@@ -27,7 +27,7 @@ const MIME: Record<string, string> = {
   '.woff2': 'font/woff2',
 };
 
-type AliveSocket = WebSocket & { isAlive?: boolean };
+type AliveSocket = WebSocket & { isAlive?: boolean; missedPings?: number };
 
 export interface GameServerOptions {
   port?: number;
@@ -120,6 +120,7 @@ export async function createGameServer(options: GameServerOptions = {}): Promise
     ws.isAlive = true;
     ws.on('pong', () => {
       ws.isAlive = true;
+      ws.missedPings = 0;
     });
 
     let room: Room | null = null;
@@ -199,8 +200,13 @@ export async function createGameServer(options: GameServerOptions = {}): Promise
     for (const client of wss.clients) {
       const ws = client as AliveSocket;
       if (ws.isAlive === false) {
-        ws.terminate();
-        continue;
+        ws.missedPings = (ws.missedPings ?? 0) + 1;
+        if (ws.missedPings >= 2) {
+          ws.terminate();
+          continue;
+        }
+      } else {
+        ws.missedPings = 0;
       }
       ws.isAlive = false;
       ws.ping();

@@ -1,6 +1,6 @@
 # MPC: Hostile Takeover
 
-A cartoon 3D multiplayer office-stealth game for the browser — built for **desktop and mobile in the same shared room**. Pick an operative with a grudge, choose from **five escalating missions**, print a contractor ID to get past the lobby turnstile, then hunt your assigned target across **five floors and the surrounding grounds** (or crack a cold case from clues hidden around the building and the back lot). Stay off security's detection meter, explore the higher-tech and penthouse floors, walk out the front doors to explore the plaza and rear service lane, and ride the lobby elevator out with the payout. The camera offers **four views** — Chase, Close, High and Top-Down — plus a free-orbit touch camera (drag to orbit, pinch to zoom, double-tap/🎯 or `R` to recenter), the HUD cards collapse individually or all at once for more play space (touch starts compact), and touch controls are **multi-touch** (move with the joystick while tapping buttons) with an optional left-handed layout.
+A RimWorld-inspired top-down 2D multiplayer office-stealth game for the browser — built for **desktop and mobile in the same shared room**, with the original classic 3D office still selectable in Settings. The default presentation is a warm, muted colony-sim diorama: orthographic north-up Canvas2D tile world, procedural pawns and portraits, an **inspect pane**, **colonist bar**, **alerts**, **command bar**, and a reskinned rim-style HUD over the exact same multiplayer gameplay and server rules. Pick an operative with a grudge, choose from **five escalating missions**, print a contractor ID to get past the lobby turnstile, then hunt your assigned target across **five floors and the surrounding grounds** (or crack a cold case from clues hidden around the building and the back lot). Stay off security's detection meter, explore the higher-tech and penthouse floors, walk out the front doors to explore the plaza and rear service lane, and ride the lobby elevator out with the payout. In the default **Rim-style 2D** view you pan, zoom, tap or click pawns to inspect them, and watch guard vision cones sweep across the cached tile map; switch Settings → **View style** to **Classic 3D** for the original cel-shaded game with **four camera views** (Chase, Close, High, Top-Down) and free-orbit touch camera. HUD cards collapse individually or all at once for more play space (touch starts compact), and touch controls are **multi-touch** (move with the joystick while tapping buttons) with an optional left-handed layout.
 
 Getting caught is now a full mission consequence. Early catches **restart the mission from the very beginning at the lobby, before you get an ID**, and every mission gives you a limited number of tries. On the last try security calls **911**, the mission fails, and Big Tony marches you to **Holding Cell B-2**. Hide your burner during lockup, then pick your way out: **steal Big Tony’s keys while he sleeps behind the bars** and unlock the cell, bribe him `$5,000` while he is awake, call a fixer with a hidden burner, or crawl the always-available duct — then take a new mission from the board.
 
@@ -67,7 +67,7 @@ Their story is on the menu and in your in-game **Dossier** (`I` or the 📁 butt
 
 | Input | Action |
 | --- | --- |
-| `W A S D` / arrow keys | Move relative to the camera view — the camera keeps its orbit yaw while you move (enable Auto-follow in Settings to have it trail behind movement) |
+| `W A S D` / arrow keys | Move relative to the view — screen-relative north-up in Rim 2D; camera-relative in Classic 3D (its orbit yaw holds while you move; enable Auto-follow in Settings to trail behind movement) |
 | `Shift` (hold) | Crouch: move quietly, shrink guard sight range, **vanish behind low cover** (desks, tables, sofas, plants) |
 | `Space` (hold) | Sprint: faster, but guards hear you through walls within ~6m |
 | `E` | Context action: print ID / scan turnstile / ride elevator / read clue / eliminate target / extract · cell: crawl through the duct (also `1`) · during a Big Tony stare-down: ACT NATURAL |
@@ -79,34 +79,52 @@ Their story is on the menu and in your in-game **Dossier** (`I` or the 📁 butt
 | `Space` / `Enter` / `E` / `F` / `1` during a stare-down | ACT NATURAL before Big Tony catches on |
 | `M` | Open/close the Mission Board |
 | `I` | Open/close the Dossier (agent backstory + target file) |
-| `C` | Cycle camera view: Chase → Close → High → Top-Down |
-| `R` | Recenter the camera behind your operative (default pitch + zoom) |
+| `C` | Classic 3D: cycle camera view Chase → Close → High → Top-Down (Rim 2D stays fixed north-up) |
+| `R` | Recenter on your operative (Rim 2D) / behind them with default pitch + zoom (Classic 3D) |
 | `H` | Hide/show all side HUD panels for more play space (top strip + prompts stay) |
 | `Esc` | Close the Mission Board, Dossier, or Settings |
-| Mouse wheel | Zoom the camera (0.6×–1.6× distance) |
-| `⚙` / Settings | Look sensitivity, invert Y, auto-follow camera, left-handed controls, HUD size, graphics quality |
+| Mouse wheel | Zoom in/out (2D map zoom / 3D camera distance) |
+| Click a pawn (Rim 2D) | Inspect that agent, staff member or guard |
+| `⚙` / Settings | View style (Rim-style 2D / Classic 3D), look sensitivity, invert Y, auto-follow camera, left-handed controls, HUD size, graphics quality |
 
 **Phone / tablet (touch)**
 
 - **Left thumb (movement):** drag anywhere in the left joystick zone — the stick floats to your thumb. Input has a small deadzone and response curve so tiny jitter does not twitch movement, and stick direction always matches the current camera view. Turn on **Left-handed controls** in Settings to mirror the layout.
-- **Right thumb (camera):** drag on the right side of the screen to orbit the camera around your operative; pinch with two fingers to zoom; double-tap the right side or tap the 🎯 button to recenter behind your operative. Movement is always relative to what you see.
+- **Right thumb (camera/map):** in Rim 2D drag the right side to pan the map, pinch with two fingers to zoom, tap a pawn to inspect, and double-tap the right side or tap 🎯 to recenter. In Classic 3D drag to orbit around your operative, pinch to zoom, and double-tap/🎯 to recenter behind them. Movement always matches what you see.
 - **True multi-touch:** keep the joystick held with one thumb while orbiting or tapping `CROUCH`, `SPRINT`, the context `E` button, the Dossier, or jail pattern/prompt buttons with another finger — the joystick stays active the whole time.
 - **Action buttons:** `CROUCH`, `SPRINT`, `🎯` recenter, and the big context button (`PRINT ID`, `SCAN ID`, `RIDE` elevators, `CLUE`, `HIT`, `EXTRACT`; it shows `LOCKED` at the elevator bank before you scan in). Burner hiding lives in the lockup panel with four arrow buttons; the HUD phone chip is status-only. In the cell, touch buttons cover stealing keys while Big Tony sleeps, unlocking with the key, bribe, fixer call, duct, ACT NATURAL, and give up.
-- **Camera & HUD buttons:** tap `📷` in the top strip to cycle camera views, tap `▾` on HUD cards to expand/collapse that card, or tap the top-strip HUD button to hide every side panel while keeping the top strip, prompts, and touch controls. Touch layouts start with the objective/security/cash cards collapsed to summary pills and the minimap visible; off-screen arrows point to the target, clues, idle/patrol guards, and extraction.
-- **First-run touch tutorial** explains movement + camera controls and can be dismissed; `⚙` opens Settings (sensitivity, invert Y, auto-follow, left-handed layout, HUD size, graphics quality).
+- **Camera & HUD buttons:** in Classic 3D tap `📷` in the top strip to cycle camera views; tap `▾` on HUD cards to expand/collapse that card, or tap the top-strip HUD button to hide every side panel while keeping the top strip, prompts, and touch controls. Touch layouts start with the objective/security/cash cards collapsed to summary pills and the minimap visible; off-screen arrows point to the target, clues, idle/patrol guards, and extraction.
+- **First-run touch tutorial** explains movement + camera/map controls and can be dismissed; `⚙` opens Settings (view style, sensitivity, invert Y, auto-follow, left-handed layout, HUD size, graphics quality).
 - Menus, agent picker, Mission Board, Dossier, result card, and the jail panel (including the arrow pad, sleep mood, and **ACT NATURAL** prompt) are all touch-sized and responsive; the minimap stays visible in a compact corner card.
 - **Desktop and mobile players use the same room code and the same server room/lobby.** There is no separate mobile mode or server.
 
+### Rim-style presentation (default) & Classic 3D
+
+The game keeps its exact multiplayer office-stealth rules, networking, maps, missions, detection and jail flow — only the presentation layer changed. **Rim-style 2D** is the default for new and existing players; Settings → **View style** switches between **Rim-style 2D** and **Classic 3D**, and the choice is saved in the browser.
+
+**What the Rim-style 2D view gives you**
+
+- **Top-down north-up tile diorama:** the full ground floor + grounds, Floors 2–5, and Holding Cell B-2 are drawn procedurally in Canvas2D with a warm muted RimWorld-like palette (grass, pavement, plank/carpet floors, block walls, desks, tables, sofas, cabinets, trees, hedges, pond, parked cars, badge kiosk, turnstiles, elevator doors and extraction pad). No external art assets are used.
+- **Procedural pawns:** every agent, staff NPC and guard uses their roster outfit, shirt, accent, pants, skin, hair and glasses (guards get caps and badges; Big Tony is bulkier with his cell guard mood), with walking bob, crouch/sprint poses, held items and thought/status bubbles. Guard sight cones glow amber when suspicious and red in a chase; clues pulse gold; eliminate/caught/contract events pop rings, puffs and floating text.
+- **Inspect pane:** click/tap any pawn (or pick from the colonist bar) to see a procedural portrait, faction/role/status, a contextual detail line, and two bars (e.g. detection + contract, or alert + distance). Your own agent is selected by default.
+- **Colonist bar:** agents on your current floor appear across the top on desktop with procedural portrait buttons; selecting another co-op agent updates the inspect pane.
+- **Alerts:** a desktop alert list surfaces the current priority — print ID / scan turnstile, guard chasing or suspicious, extraction ready, target on this floor or another floor, unread clues, 911/closed contract — with an “all quiet” fallback.
+- **Command bar & clock:** desktop bottom buttons for Missions (`M`), Dossier (`I`), Recenter (`R`) and Settings; a workday clock appears in the top strip. The existing HUD cards, minimap, labels, barks, off-screen arrows, feed, toasts, menus and overlays are reskinned to match the dark slate/brown, thin-bordered rim look.
+- **Camera:** fixed north-up; the camera follows your agent smoothly. `W A S D` / arrows are screen-relative (up is north). Mouse wheel or pinch zooms. On touch, drag the right side to pan the map (it decays back to your agent once you move), pinch to zoom, tap a pawn to inspect, and double-tap right side or tap 🎯 to recenter. Desktop `R` recenters and resets zoom.
+- **Paused/tab-hidden safety:** static tiles and props are rendered once per area into an offscreen cache and cropped/blitted per frame; dynamic pawns, cones, clues, markers and effects draw on top. The inactive 3D world/rig updates are skipped in Rim mode so gameplay/latency stays identical to Classic 3D.
+
+Classic 3D remains fully available from Settings → View style and is still covered by the same e2e suite (camera views, free-orbit/zoom, batching stats, outlines quality).
+
 ### Camera views & collapsible HUD
 
-Pick a camera before clocking in from the **CAMERA VIEW** row on the main menu, or cycle in-game with `C` / the `📷` button in the top strip. Your choice is saved in the browser.
+In **Classic 3D**, pick a camera before clocking in from the **CAMERA VIEW** row on the main menu, or cycle in-game with `C` / the `📷` button in the top strip. Your choice is saved in the browser. (In **Rim-style 2D** the view is always top-down north-up; switch View style in Settings to use these presets.)
 
 - **CHASE** — classic behind-the-agent view at shoulder height (the default).
 - **CLOSE** — tighter over-the-shoulder framing; makes your operative larger on screen.
 - **HIGH** — raised, wider angle over desks and walls for spotting guards and targets sooner.
 - **TOP-DOWN** — overhead tactical view of the room around you.
 
-The camera is a free-orbit follow rig: its yaw stays where you put it while you move, and movement is always camera-relative. Touch players orbit by dragging the right side and zoom by pinching; desktop players zoom with the mouse wheel and can recenter with `R`. Portrait phones keep a usable horizontal field of view (instead of a very narrow vertical-FOV view), and the camera pulls in when walls or tall props would block the view. `⚙` Settings exposes look sensitivity, invert Y, optional slow auto-follow, left-handed touch layout, HUD size, and graphics quality (Auto adapts resolution/outlines to frame rate; Low drops ink outlines and renders at a lower resolution scale). The basement holding cell keeps its dedicated framing.
+The camera is a free-orbit follow rig: its yaw stays where you put it while you move, and movement is always camera-relative. Touch players orbit by dragging the right side and zoom by pinching; desktop players zoom with the mouse wheel and can recenter with `R`. Portrait phones keep a usable horizontal field of view (instead of a very narrow vertical-FOV view), and the camera pulls in when walls or tall props would block the view. `⚙` Settings exposes view style (Rim-style 2D / Classic 3D), look sensitivity, invert Y, optional slow auto-follow, left-handed touch layout, HUD size, and graphics quality (Auto adapts resolution/outlines to frame rate; Low drops ink outlines and renders at a lower resolution scale). The basement holding cell keeps its dedicated framing.
 
 For more screen real estate, each HUD card (`objective`, `security`, `cash`, `minimap`) has a small `▾` toggle in its corner: collapsing a card turns it into a compact summary pill so key info stays visible. On touch devices the objective, security, and cash cards start collapsed and the minimap stays visible. The top-strip **HIDE HUD** button (or `H`) hides the side stacks, minimap, feed, and desktop controls strip completely — the top strip, interact prompt, alerts, off-screen indicators, and touch controls remain so you can restore it with one tap or `H`. Panel and hide-HUD preferences are saved between sessions too, and Settings → HUD size scales the HUD cards.
 
